@@ -92,7 +92,7 @@ That script (see source for inline comments):
 3. Exports a Developer-ID-signed `Isle.app`
 4. Submits the zipped `.app` to Apple's notary; waits for the ticket
 5. Staples the ticket onto the `.app` so Gatekeeper accepts it offline
-6. Builds a pretty DMG (`create-dmg` if installed, else `hdiutil`)
+6. Builds the installer DMG (`scripts/make-dmg.sh`)
 7. Signs the DMG with the Sparkle EdDSA private key
 8. Spits out a ready-made appcast `<item>` block at `build/release/<version>/Isle-<version>.appcast.xml` — **including the release notes** (the `<description>` Sparkle shows before installing, pulled from `CHANGELOG.md`)
 
