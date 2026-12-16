@@ -70,6 +70,7 @@ Files I created from scratch live in:
 - `DynamicIsland/printing/IslePrintQueueReader.h` / `.m` (ObjC ↔ libcups bridge)
 - `scripts/embed-isle-hooks.sh`
 - `scripts/release.sh`
+- `scripts/make-dmg.sh` + `scripts/dmg/`
 - `scripts/exportOptions.plist`
 
 The vendored open-vibe-island source lives in
@@ -265,7 +266,9 @@ Takes 5-15 min. Steps:
 3. `xcodebuild -exportArchive` per `scripts/exportOptions.plist`
 4. zip + `notarytool submit --wait` (.app)
 5. `stapler staple` (.app)
-6. `hdiutil create` (DMG) — or `create-dmg` if installed for prettier UI
+6. `scripts/make-dmg.sh` (DMG with an Applications shortcut and drag-to-install
+   background; drives Finder, artwork in `scripts/dmg/`). `REUSE_APP=1` skips
+   steps 1-5 to repackage an app already exported for that version.
 7. `notarytool submit --wait` (DMG) — DMG container needs its own ticket
 8. `stapler staple` (DMG)
 9. Generates `Isle-<version>.appcast.xml` stub — **with release notes baked in**
