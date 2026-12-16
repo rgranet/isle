@@ -25,10 +25,31 @@ public final class ClaudeTranscriptDiscovery: @unchecked Sendable {
     // Cache of parsed sessions keyed by file path, invalidated by modification
     // date. Transcript JSONL files are large and re-parsing every one on every
     // poll (every few seconds) is the app's biggest CPU/energy cost — so we only
-    // re-parse files whose mtime changed since we last saw them.
+    // touch files whose mtime changed since we last saw them, and then only read
+    // the lines appended since (a live transcript changes on every poll and can
+    // exceed 100 MB).
     private struct CacheEntry {
         let modifiedAt: Date
-        let session: AgentSession
+        let session: AgentSession?
+        let progress: ParseProgress
+    }
+
+    /// Everything accumulated from the complete lines before `offset`.
+    private struct ParseProgress {
+        var offset: UInt64 = 0
+        /// Last bytes before `offset`, to notice a file rewritten in place.
+        var tail = Data()
+
+        var sessionID: String
+        var cwd: String?
+        var timestamp: Date?
+        var initialUserPrompt: String?
+        var lastUserPrompt: String?
+        var lastAssistantMessage: String?
+        var model: String?
+        var currentTool: String?
+        var currentToolInputPreview: String?
+        var pendingToolUses: [String: (name: String, preview: String?)] = [:]
     }
     private let cacheLock = NSLock()
     private var sessionCache: [String: CacheEntry] = [:]
@@ -91,11 +112,15 @@ public final class ClaudeTranscriptDiscovery: @unchecked Sendable {
                 return cached.session
             }
 
-            guard let session = parseSession(at: candidate.fileURL, fallbackUpdatedAt: candidate.modifiedAt) else {
+            guard let entry = parseSession(
+                at: candidate.fileURL,
+                modifiedAt: candidate.modifiedAt,
+                resumingFrom: cached?.progress
+            ) else {
                 return nil
             }
-            refreshedCache[key] = CacheEntry(modifiedAt: candidate.modifiedAt, session: session)
-            return session
+            refreshedCache[key] = entry
+            return entry.session
         }
 
         // Replace the cache wholesale so entries for files that aged out / were
@@ -107,147 +132,212 @@ public final class ClaudeTranscriptDiscovery: @unchecked Sendable {
         return sessions
     }
 
-    private func parseSession(at fileURL: URL, fallbackUpdatedAt: Date) -> AgentSession? {
-        // Stream the transcript line by line. The original
-        // `String(contentsOf:)` slurped the entire jsonl, which on
-        // heavy Claude users (multi-hundred-MB transcripts) caused
-        // multi-GB startup peaks and OOMs on lower-RAM machines.
-        // Peak memory is now one chunk plus the accumulated session
-        // state.
+    private func parseSession(
+        at fileURL: URL,
+        modifiedAt: Date,
+        resumingFrom previous: ParseProgress?
+    ) -> CacheEntry? {
+        // Stream the transcript line by line, so peak memory is one chunk plus the
+        // accumulated session state, whatever the size of the file.
         guard let fileHandle = try? FileHandle(forReadingFrom: fileURL) else {
             return nil
         }
         defer { try? fileHandle.close() }
 
-        var sessionID = fileURL.deletingPathExtension().lastPathComponent
-        var cwd: String?
-        var updatedAt = fallbackUpdatedAt
-        var initialUserPrompt: String?
-        var lastUserPrompt: String?
-        var lastAssistantMessage: String?
-        var model: String?
-        var currentTool: String?
-        var currentToolInputPreview: String?
-        var pendingToolUses: [String: (name: String, preview: String?)] = [:]
-
-        let processLine: (String) -> Void = { line in
-            guard let data = line.data(using: .utf8),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                return
-            }
-
-            if let value = object["sessionId"] as? String, !value.isEmpty {
-                sessionID = value
-            }
-
-            if let value = object["cwd"] as? String, !value.isEmpty {
-                cwd = value
-            }
-
-            if let timestampText = object["timestamp"] as? String,
-               let timestamp = ISO8601DateFormatter().date(from: timestampText) {
-                updatedAt = timestamp
-            }
-
-            let topLevelType = object["type"] as? String
-            let message = object["message"] as? [String: Any]
-            let role = message?["role"] as? String
-
-            if role == "user" {
-                if let prompt = self.promptText(from: message?["content"]) {
-                    if initialUserPrompt == nil {
-                        initialUserPrompt = prompt
-                    }
-                    lastUserPrompt = prompt
-                }
-
-                if let toolResultIDs = self.toolResultIDs(from: message?["content"]) {
-                    for toolResultID in toolResultIDs {
-                        pendingToolUses.removeValue(forKey: toolResultID)
-                    }
-
-                    if pendingToolUses.isEmpty {
-                        currentTool = nil
-                        currentToolInputPreview = nil
-                    } else if let lastPending = pendingToolUses.values.first {
-                        currentTool = lastPending.name
-                        currentToolInputPreview = lastPending.preview
-                    }
-                }
-            } else if role == "assistant" {
-                if let assistantText = self.assistantText(from: message?["content"]) {
-                    lastAssistantMessage = assistantText
-                }
-
-                if let value = message?["model"] as? String, !value.isEmpty {
-                    model = value
-                }
-
-                if let toolUses = self.toolUses(from: message?["content"]) {
-                    for toolUse in toolUses {
-                        pendingToolUses[toolUse.id] = (name: toolUse.name, preview: toolUse.preview)
-                    }
-
-                    if let lastToolUse = toolUses.last {
-                        currentTool = lastToolUse.name
-                        currentToolInputPreview = lastToolUse.preview
-                    }
-                }
-            } else if topLevelType == "summary",
-                      let summary = object["summary"] as? String,
-                      !summary.isEmpty {
-                lastAssistantMessage = summary
-            }
+        var progress: ParseProgress
+        if let previous, canResume(previous, in: fileHandle) {
+            progress = previous
+        } else {
+            progress = ParseProgress(sessionID: fileURL.deletingPathExtension().lastPathComponent)
+        }
+        guard (try? fileHandle.seek(toOffset: progress.offset)) != nil else {
+            return nil
         }
 
+        let timestampFormatter = ISO8601DateFormatter()
         var buffer = Data()
-        while let chunk = try? fileHandle.read(upToCount: Self.streamingChunkSize),
-              !chunk.isEmpty {
-            buffer.append(chunk)
-            for line in extractCompleteLines(from: &buffer) {
-                processLine(line)
+        var reachedEnd = false
+        while !reachedEnd {
+            // JSONSerialization autoreleases what it creates, and nothing drains that
+            // before the whole scan ends: without this pool, parsing a few large
+            // transcripts peaked above 2 GB.
+            autoreleasepool {
+                guard let chunk = try? fileHandle.read(upToCount: Self.streamingChunkSize),
+                      !chunk.isEmpty else {
+                    reachedEnd = true
+                    return
+                }
+                let searchStart = buffer.count
+                buffer.append(chunk)
+                consumeCompleteLines(
+                    from: &buffer,
+                    searchStart: searchStart,
+                    into: &progress,
+                    timestampFormatter: timestampFormatter
+                )
             }
         }
 
-        // Honor a final line written without a trailing newline.
+        // Honor a final line written without a trailing newline, but don't record it
+        // as read: it may still be in the middle of being written.
+        var snapshot = progress
         if !buffer.isEmpty {
-            let trailing = String(decoding: buffer, as: UTF8.self)
-            if !trailing.isEmpty {
-                processLine(trailing)
+            autoreleasepool {
+                processLine(buffer, into: &snapshot, timestampFormatter: timestampFormatter)
             }
         }
 
-        guard let cwd else {
+        return CacheEntry(
+            modifiedAt: modifiedAt,
+            session: makeSession(from: snapshot, fileURL: fileURL, fallbackUpdatedAt: modifiedAt),
+            progress: progress
+        )
+    }
+
+    /// Transcripts are append-only, but start over if this one was truncated or rewritten.
+    private func canResume(_ progress: ParseProgress, in fileHandle: FileHandle) -> Bool {
+        guard progress.offset > 0,
+              let size = try? fileHandle.seekToEnd(), size >= progress.offset,
+              (try? fileHandle.seek(toOffset: progress.offset - UInt64(progress.tail.count))) != nil,
+              let tail = try? fileHandle.read(upToCount: progress.tail.count) else {
+            return false
+        }
+        return tail == progress.tail
+    }
+
+    private func consumeCompleteLines(
+        from buffer: inout Data,
+        searchStart: Int,
+        into progress: inout ParseProgress,
+        timestampFormatter: ISO8601DateFormatter
+    ) {
+        let newline = UInt8(ascii: "\n")
+        var lineStart = buffer.startIndex
+        var searchIndex = buffer.startIndex + searchStart
+        while let newlineIndex = buffer[searchIndex...].firstIndex(of: newline) {
+            if newlineIndex > lineStart {
+                processLine(buffer[lineStart..<newlineIndex], into: &progress, timestampFormatter: timestampFormatter)
+            }
+            lineStart = newlineIndex + 1
+            searchIndex = lineStart
+        }
+
+        let consumed = lineStart - buffer.startIndex
+        guard consumed > 0 else { return }
+        progress.offset += UInt64(consumed)
+        progress.tail = Data(buffer[..<lineStart].suffix(Self.tailLength))
+        buffer = Data(buffer[lineStart...])
+    }
+
+    private func processLine(
+        _ line: Data,
+        into progress: inout ParseProgress,
+        timestampFormatter: ISO8601DateFormatter
+    ) {
+        guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else {
+            return
+        }
+
+        if let value = object["sessionId"] as? String, !value.isEmpty {
+            progress.sessionID = value
+        }
+
+        if let value = object["cwd"] as? String, !value.isEmpty {
+            progress.cwd = value
+        }
+
+        if let timestampText = object["timestamp"] as? String,
+           let timestamp = timestampFormatter.date(from: timestampText) {
+            progress.timestamp = timestamp
+        }
+
+        let topLevelType = object["type"] as? String
+        let message = object["message"] as? [String: Any]
+        let role = message?["role"] as? String
+
+        if role == "user" {
+            if let prompt = self.promptText(from: message?["content"]) {
+                if progress.initialUserPrompt == nil {
+                    progress.initialUserPrompt = prompt
+                }
+                progress.lastUserPrompt = prompt
+            }
+
+            if let toolResultIDs = self.toolResultIDs(from: message?["content"]) {
+                for toolResultID in toolResultIDs {
+                    progress.pendingToolUses.removeValue(forKey: toolResultID)
+                }
+
+                if progress.pendingToolUses.isEmpty {
+                    progress.currentTool = nil
+                    progress.currentToolInputPreview = nil
+                } else if let lastPending = progress.pendingToolUses.values.first {
+                    progress.currentTool = lastPending.name
+                    progress.currentToolInputPreview = lastPending.preview
+                }
+            }
+        } else if role == "assistant" {
+            if let assistantText = self.assistantText(from: message?["content"]) {
+                progress.lastAssistantMessage = assistantText
+            }
+
+            if let value = message?["model"] as? String, !value.isEmpty {
+                progress.model = value
+            }
+
+            if let toolUses = self.toolUses(from: message?["content"]) {
+                for toolUse in toolUses {
+                    progress.pendingToolUses[toolUse.id] = (name: toolUse.name, preview: toolUse.preview)
+                }
+
+                if let lastToolUse = toolUses.last {
+                    progress.currentTool = lastToolUse.name
+                    progress.currentToolInputPreview = lastToolUse.preview
+                }
+            }
+        } else if topLevelType == "summary",
+                  let summary = object["summary"] as? String,
+                  !summary.isEmpty {
+            progress.lastAssistantMessage = summary
+        }
+    }
+
+    private func makeSession(
+        from progress: ParseProgress,
+        fileURL: URL,
+        fallbackUpdatedAt: Date
+    ) -> AgentSession? {
+        guard let cwd = progress.cwd else {
             return nil
         }
 
         let workspaceName = WorkspaceNameResolver.workspaceName(for: cwd)
         let metadata = ClaudeSessionMetadata(
             transcriptPath: fileURL.path,
-            initialUserPrompt: initialUserPrompt,
-            lastUserPrompt: lastUserPrompt,
-            lastAssistantMessage: lastAssistantMessage,
-            currentTool: currentTool,
-            currentToolInputPreview: currentToolInputPreview,
-            model: model
+            initialUserPrompt: progress.initialUserPrompt,
+            lastUserPrompt: progress.lastUserPrompt,
+            lastAssistantMessage: progress.lastAssistantMessage,
+            currentTool: progress.currentTool,
+            currentToolInputPreview: progress.currentToolInputPreview,
+            model: progress.model
         )
-        let summary = lastAssistantMessage
-            ?? lastUserPrompt
+        let summary = progress.lastAssistantMessage
+            ?? progress.lastUserPrompt
             ?? "Recovered Claude session in \(workspaceName)."
 
         return AgentSession(
-            id: sessionID,
+            id: progress.sessionID,
             title: "Claude · \(workspaceName)",
             tool: .claudeCode,
             origin: .live,
             attachmentState: .stale,
             phase: .completed,
             summary: summary,
-            updatedAt: updatedAt,
+            updatedAt: progress.timestamp ?? fallbackUpdatedAt,
             jumpTarget: JumpTarget(
                 terminalApp: "Unknown",
                 workspaceName: workspaceName,
-                paneTitle: "Claude \(sessionID.prefix(8))",
+                paneTitle: "Claude \(progress.sessionID.prefix(8))",
                 workingDirectory: cwd
             ),
             claudeMetadata: metadata.isEmpty ? nil : metadata
@@ -255,18 +345,7 @@ public final class ClaudeTranscriptDiscovery: @unchecked Sendable {
     }
 
     private static let streamingChunkSize = 64 * 1_024
-
-    private func extractCompleteLines(from buffer: inout Data) -> [String] {
-        let newline = UInt8(ascii: "\n")
-        var lines: [String] = []
-        while let newlineIndex = buffer.firstIndex(of: newline) {
-            let lineData = buffer.prefix(upTo: newlineIndex)
-            buffer.removeSubrange(...newlineIndex)
-            guard !lineData.isEmpty else { continue }
-            lines.append(String(decoding: lineData, as: UTF8.self))
-        }
-        return lines
-    }
+    private static let tailLength = 64
 
     private func promptText(from content: Any?) -> String? {
         if let text = content as? String {

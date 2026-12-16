@@ -122,6 +122,60 @@ struct ClaudeTranscriptDiscoveryTests {
         #expect(discovery.discoverRecentSessions().isEmpty)
     }
 
+    /// Replaces or extends a transcript and moves its modification date forward, so
+    /// the next scan sees a change whatever the file system's timestamp resolution.
+    private func write(_ text: String, to file: URL, append: Bool, step: TimeInterval) throws {
+        if append {
+            let handle = try FileHandle(forWritingTo: file)
+            try handle.seekToEnd()
+            try handle.write(contentsOf: Data(text.utf8))
+            try handle.close()
+        } else {
+            try Data(text.utf8).write(to: file)
+        }
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSinceNow: step)],
+            ofItemAtPath: file.path
+        )
+    }
+
+    @Test("Picks up appended lines, including one completed across two scans")
+    func resumesAppendedTranscript() throws {
+        let root = try makeTranscriptTree(sessionID: "sess-F", lines: [
+            #"{"sessionId":"sess-F","cwd":"/Users/test/work"}"#,
+            #"{"message":{"role":"user","content":"first"}}"#,
+        ])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("-Users-test-work/sess-F.jsonl")
+        let discovery = ClaudeTranscriptDiscovery(rootURL: root)
+        #expect(discovery.discoverRecentSessions().first?.claudeMetadata?.lastUserPrompt == "first")
+
+        try write(#"{"message":{"role":"user","con"#, to: file, append: true, step: 10)
+        #expect(discovery.discoverRecentSessions().first?.claudeMetadata?.lastUserPrompt == "first")
+
+        try write(#"tent":"second"}}"# + "\n", to: file, append: true, step: 20)
+        let session = try #require(discovery.discoverRecentSessions().first)
+        #expect(session.claudeMetadata?.initialUserPrompt == "first")
+        #expect(session.claudeMetadata?.lastUserPrompt == "second")
+    }
+
+    @Test("Starts over when a transcript is rewritten", arguments: [1, 50])
+    func rereadsRewrittenTranscript(lineCount: Int) throws {
+        let root = try makeTranscriptTree(sessionID: "sess-G", lines: [
+            #"{"sessionId":"sess-G","cwd":"/Users/test/work"}"#,
+            #"{"message":{"role":"user","content":"before"}}"#,
+        ])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("-Users-test-work/sess-G.jsonl")
+        let discovery = ClaudeTranscriptDiscovery(rootURL: root)
+        #expect(discovery.discoverRecentSessions().first?.claudeMetadata?.initialUserPrompt == "before")
+
+        // Once shorter and once longer than what was already read.
+        let line = #"{"cwd":"/Users/test/w","message":{"role":"user","content":"after"}}"# + "\n"
+        try write(String(repeating: line, count: lineCount), to: file, append: false, step: 10)
+        #expect(discovery.discoverRecentSessions().first?.claudeMetadata?.initialUserPrompt == "after")
+    }
+
     @Test("Subagent jsonl files are ignored")
     func skipsSubagentTranscripts() throws {
         let root = FileManager.default.temporaryDirectory

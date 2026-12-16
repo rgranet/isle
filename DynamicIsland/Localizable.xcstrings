@@ -34345,42 +34345,52 @@
         }
       }
     },
-    "Monitor clipboard changes and keep a history of recent copies. Use Cmd+Shift+V to quickly access clipboard history." : {
+    "Monitor clipboard changes and keep a history of recent copies. Set a shortcut under Shortcuts to quickly access clipboard history." : {
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Surveillez les changements du presse-papiers et conservez un historique des copies récentes. Utilisez Cmd+Maj+V pour accéder rapidement à l’historique."
+            "value" : "Surveillez les changements du presse-papiers et conservez un historique des copies récentes. Définissez un raccourci dans Raccourcis pour accéder rapidement à l’historique."
+          }
+        }
+      }
+    },
+    "Monitor clipboard changes and keep a history of recent copies. Use %@ to quickly access clipboard history." : {
+      "localizations" : {
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Surveillez les changements du presse-papiers et conservez un historique des copies récentes. Utilisez %@ pour accéder rapidement à l’historique."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "클립보드 변경 사항을 모니터링하고 최근 복사 기록을 유지합니다. Cmd+Shift+V를 눌러 클립보드 기록에 빠르게 접근할 수 있습니다."
+            "value" : "클립보드 변경 사항을 모니터링하고 최근 복사 기록을 유지합니다. %@를 눌러 클립보드 기록에 빠르게 접근할 수 있습니다."
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Monitore as alterações na área de transferência e mantenha um histórico de cópias recentes. Use Cmd+Shift+V para acessar rapidamente o histórico da área de transferência."
+            "value" : "Monitore as alterações na área de transferência e mantenha um histórico de cópias recentes. Use %@ para acessar rapidamente o histórico da área de transferência."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Отслеживайте изменения буфера обмена и ведите историю копирования. Нажмите Cmd+Shift+V для быстрого доступа."
+            "value" : "Отслеживайте изменения буфера обмена и ведите историю копирования. Нажмите %@ для быстрого доступа."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pano değişikliklerini izleyin ve son kopyaların geçmişini saklayın. Pano geçmişine hızlı bir şekilde erişmek için Cmd+Shift+V tuşlarını kullanın."
+            "value" : "Pano değişikliklerini izleyin ve son kopyaların geçmişini saklayın. Pano geçmişine hızlı bir şekilde erişmek için %@ tuşlarını kullanın."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "监控剪贴板变化并保留最近复制的历史记录。使用 Cmd+Shift+V 快速访问剪贴板历史。"
+            "value" : "监控剪贴板变化并保留最近复制的历史记录。使用 %@ 快速访问剪贴板历史。"
           }
         }
       }
@@ -38628,36 +38638,36 @@
         }
       }
     },
-    "Opens the clipboard history panel. Default is Cmd+Shift+V (similar to Windows+V on PC). Only works when clipboard feature is enabled." : {
+    "Opens the clipboard history panel. Default is Cmd+Shift+C (similar to Windows+V on PC). Only works when clipboard feature is enabled." : {
       "localizations" : {
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ouvre le panneau d’historique du presse-papiers. Par défaut : Cmd+Maj+V (similaire à Windows+V sur PC). Ne fonctionne que si la fonction presse-papiers est activée."
+            "value" : "Ouvre le panneau d’historique du presse-papiers. Par défaut : Cmd+Maj+C (similaire à Windows+V sur PC). Ne fonctionne que si la fonction presse-papiers est activée."
           }
         },
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "클립보드 기록 패널을 엽니다. 기본 단축키는 Cmd+Shift+V(Windows의 Win+V와 유사)이며,"
+            "value" : "클립보드 기록 패널을 엽니다. 기본 단축키는 Cmd+Shift+C(Windows의 Win+V와 유사)이며,"
           }
         },
         "pt-BR" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Abre o painel de histórico da área de transferência. O padrão é Cmd+Shift+V (semelhante ao Windows+V no PC). Só funciona quando o recurso da área de transferência está ativado."
+            "value" : "Abre o painel de histórico da área de transferência. O padrão é Cmd+Shift+C (semelhante ao Windows+V no PC). Só funciona quando o recurso da área de transferência está ativado."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Открывает панель буфера обмена. По умолчанию Cmd+Shift+V."
+            "value" : "Открывает панель буфера обмена. По умолчанию Cmd+Shift+C."
           }
         },
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Pano geçmişi panelini açar. Varsayılan Cmd+Shift+V'dir (PC'deki Windows+V'ye benzer). Yalnızca pano özelliği etkinleştirildiğinde çalışır."
+            "value" : "Pano geçmişi panelini açar. Varsayılan Cmd+Shift+C'dir (PC'deki Windows+V'ye benzer). Yalnızca pano özelliği etkinleştirildiğinde çalışır."
           }
         }
       }

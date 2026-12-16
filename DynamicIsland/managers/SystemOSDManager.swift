@@ -16,6 +16,7 @@
  * along with this program. If not, see <https://www.gnu.org/licenses/>.
  */
 
+import CoreGraphics
 import Foundation
 import os
 import Darwin
@@ -101,12 +102,8 @@ class SystemOSDManager {
     
     private static func disableSystemHUDAsync() async {
         do {
-            let kickstart = Process()
-            kickstart.executableURL = URL(fileURLWithPath: "/bin/launchctl")
             // When macOS boots, OSDUIHelper does not start until a volume button is pressed. We can workaround this by kickstarting it.
-            kickstart.arguments = ["kickstart", "gui/\(getuid())/com.apple.OSDUIHelper"]
-            try kickstart.run()
-            kickstart.waitUntilExit()
+            try kickstartOSDUIHelper()
 
             // launchctl kickstart returns once the request is queued, not after
             // OSDUIHelper has actually forked. At cold boot the helper can take
@@ -123,7 +120,13 @@ class SystemOSDManager {
                     }
                 }
 
-                suspendOSDUIHelper()
+                guard freezeOSDUIHelper(pid: osduiHelperPID()) else {
+                    // It was showing a HUD and got killed: start a fresh, idle
+                    // one and freeze that instead.
+                    try kickstartOSDUIHelper()
+                    attempts += 1
+                    continue
+                }
 
                 // Settle, then confirm a process is actually present (and thus
                 // suspended). If none is running, launchd hasn't spawned it yet
@@ -144,6 +147,25 @@ class SystemOSDManager {
                 NSLog("❌ Error while trying to hide OSDUIHelper: \(error)")
             }
         }
+    }
+
+    private static func kickstartOSDUIHelper() throws {
+        let kickstart = Process()
+        kickstart.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        kickstart.arguments = ["kickstart", "gui/\(getuid())/com.apple.OSDUIHelper"]
+        try kickstart.run()
+        kickstart.waitUntilExit()
+    }
+
+    /// Replaces a helper we froze before the app exits. Synchronous on purpose: a
+    /// detached task would not outlive `applicationWillTerminate`, and the frozen
+    /// helper would leave macOS without its volume/brightness HUD after Isle quits.
+    /// launchd starts a new instance on the next key press.
+    static func restoreSystemHUDBeforeExit() {
+        let wasSuppressing = suppressionState.withLock { $0.task != nil }
+        guard wasSuppressing else { return }
+        stopSuppressionWatcher()
+        killOSDUIHelper()
     }
 
     /// Polls for an OSDUIHelper process, returning true as soon as one appears
@@ -174,8 +196,11 @@ class SystemOSDManager {
                 let lastPID = suppressionState.withLock { $0.lastSuspendedPID }
 
                 if let pid = currentPID, pid != lastPID {
-                    suspendOSDUIHelper()
-                    suppressionState.withLock { $0.lastSuspendedPID = pid }
+                    // A killed helper is not recorded, so the next instance is
+                    // examined afresh.
+                    if freezeOSDUIHelper(pid: pid) {
+                        suppressionState.withLock { $0.lastSuspendedPID = pid }
+                    }
                 }
                 try? await Task.sleep(nanoseconds: 150_000_000) // 150ms
             }
@@ -229,6 +254,47 @@ class SystemOSDManager {
             if newest == nil || pid > newest! { newest = pid }
         }
         return newest
+    }
+
+    /// Freezes the helper, unless it is showing a HUD at this moment.
+    ///
+    /// SIGSTOP freezes the helper's windows exactly as they are, so a helper caught
+    /// mid-display left its HUD stuck on the desktop for as long as suppression
+    /// lasted. Such a helper is killed instead, taking its window with it; launchd
+    /// starts a new one on demand. An idle helper owns no windows, and the window
+    /// list is only queried when a new helper is about to be frozen.
+    /// Returns true when the helper was frozen.
+    private static func freezeOSDUIHelper(pid: Int32?) -> Bool {
+        if let pid, isShowingHUD(pid: pid), killOSDUIHelper() {
+            return false
+        }
+        suspendOSDUIHelper()
+        return true
+    }
+
+    private static func isShowingHUD(pid: Int32) -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        return windows.contains { info in
+            guard (info[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid else { return false }
+            return ((info[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1) > 0
+        }
+    }
+
+    @discardableResult
+    private static func killOSDUIHelper() -> Bool {
+        let kill = Process()
+        kill.executableURL = URL(fileURLWithPath: "/usr/bin/killall")
+        kill.arguments = ["-KILL", "OSDUIHelper"]
+        do {
+            try kill.run()
+            kill.waitUntilExit()
+            return true
+        } catch {
+            NSLog("Failed to kill OSDUIHelper: \(error)")
+            return false
+        }
     }
 
     /// Sends SIGSTOP to all OSDUIHelper processes. Idempotent.

@@ -12,6 +12,16 @@ Conventions:
 - Keep an `## Unreleased` section at the top while you work; rename it to the
   version number right before running `./scripts/release.sh <version>`.
 
+## 1.3.1
+- Fixed a crash on macOS 27 when the music player appeared (for example on the lock screen) with Apple Music and no AirPlay devices available.
+- The notch no longer disappears when the display chosen in Settings is missing or was renamed, as macOS 27 does with the built-in display. It now falls back to another display until yours is back.
+- On macOS 27, you can open the notch by hovering again while it is hidden in fullscreen apps.
+- The macOS volume or brightness indicator no longer stays stuck on screen, and it works again after you quit Isle.
+- Clipboard history now skips passwords and other content that apps mark as private.
+- Fixed the recurring "memory usage is high" alert: it counted memory Isle had already given back.
+- Much lower memory and CPU use with large Claude Code sessions: Isle now reads only what was added to a transcript instead of the whole file.
+- Clipboard settings now show the actual history shortcut (⇧⌘C by default) instead of the wrong one.
+
 ## 1.3.0
 - New floating dock: the tab bar now floats as a detached capsule below the open notch (with a separate circular Settings button). The in-panel tab row disappears when the dock is on. Toggle in Settings → Appearance → Open Notch → "Floating dock".
 - Liquid glass notch: the open notch now uses a progressive Siri-style glass surface — black at the top for perfect contrast, melting into real frosted glass toward the bottom edge where the wallpaper glows through, finished with a subtle luminous rim. Tune the bottom darkness or disable it in Settings → Appearance → Open Notch. The closed notch stays black to blend with the camera housing.

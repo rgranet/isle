@@ -6453,7 +6453,7 @@ struct Shortcuts: View {
                 } header: {
                     Text("Clipboard")
                 } footer: {
-                    Text("Opens the clipboard history panel. Default is Cmd+Shift+V (similar to Windows+V on PC). Only works when clipboard feature is enabled.")
+                    Text("Opens the clipboard history panel. Default is Cmd+Shift+C (similar to Windows+V on PC). Only works when clipboard feature is enabled.")
                         .multilineTextAlignment(.trailing)
                         .foregroundStyle(.secondary)
                         .font(.caption)
@@ -7497,7 +7497,12 @@ struct ClipboardSettings: View {
             } header: {
                 Text("Clipboard Manager")
             } footer: {
-                Text("Monitor clipboard changes and keep a history of recent copies. Use Cmd+Shift+V to quickly access clipboard history.")
+                // The shortcut is user-configurable, so show the one actually bound.
+                if let shortcut = KeyboardShortcuts.getShortcut(for: .clipboardHistoryPanel)?.description {
+                    Text("Monitor clipboard changes and keep a history of recent copies. Use \(shortcut) to quickly access clipboard history.")
+                } else {
+                    Text("Monitor clipboard changes and keep a history of recent copies. Set a shortcut under Shortcuts to quickly access clipboard history.")
+                }
             }
 
             if enableClipboardManager {
