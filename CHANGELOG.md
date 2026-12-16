@@ -12,6 +12,23 @@ Conventions:
 - Keep an `## Unreleased` section at the top while you work; rename it to the
   version number right before running `./scripts/release.sh <version>`.
 
+## Unreleased
+- Lyrics now follow the music word by word, beside the player, on the lock screen or pinned under the closed notch. NetEase Cloud Music is used when LRCLIB has nothing.
+- New music sources: TIDAL, NetEase Cloud Music and QQ Music, plus Cider. The heart control adds songs to your favorites in Apple Music, Spotify and YouTube Music.
+- Per-app volume: give each app its own volume and mute from the notch. Turn it on in Settings → Devices.
+- Keep Awake: stop your Mac from sleeping for a set time or until you turn it off (⇧⌘K).
+- Calendar: new 3-day, week and month views.
+- LLM usage: a new tab shows tokens, cost and plan limits for Claude, Codex, Cursor, Copilot and others. Off by default, in Settings → Stats.
+- Clipboard: a redesigned history with search, keyboard navigation and drag and drop, and optional Maccy support.
+- Shelf: convert images, video, audio and text from the right-click menu, and select several files by dragging around them.
+- Lock screen: a volume slider, a larger player, a fingerprint animation and a custom city for the weather.
+- The terminal can pop out into its own window. Notes can sync with Apple Notes.
+- Choose which tab the notch opens on, including Agents, Weather and Messages. A waiting agent request always comes first.
+- Export your settings to a file and import them on another Mac.
+- Settings and the welcome screens have a new look, closer to System Settings.
+- Smoother animations and lower idle CPU use, along with many fixes for HUDs, media, timers, fullscreen and macOS 27.
+- Based on Atoll 3.1.0.
+
 ## 1.3.1
 - Fixed a crash on macOS 27 when the music player appeared (for example on the lock screen) with Apple Music and no AirPlay devices available.
 - The notch no longer disappears when the display chosen in Settings is missing or was renamed, as macOS 27 does with the built-in display. It now falls back to another display until yours is back.
