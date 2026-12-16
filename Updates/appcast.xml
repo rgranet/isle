@@ -13,6 +13,48 @@
         -->
 
         <item>
+            <title>Isle 1.3.1</title>
+            <link>https://github.com/rgranet/isle/releases/tag/v1.3.1</link>
+            <sparkle:version>25</sparkle:version>
+            <sparkle:shortVersionString>1.3.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.6</sparkle:minimumSystemVersion>
+            <description><![CDATA[
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: -apple-system, Helvetica, sans-serif; font-size: 13px; line-height: 1.45; color: #1d1d1f; margin: 0; padding: 10px 6px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  ul { margin: 0; padding-left: 18px; }
+  li { margin-bottom: 5px; }
+  p { margin: 0 0 6px; }
+  @media (prefers-color-scheme: dark) { body { color: #f5f5f7; } }
+</style>
+</head>
+<body>
+  <h2>Isle 1.3.1</h2>
+    <ul>
+      <li>Fixed a crash on macOS 27 when the music player appeared (for example on the lock screen) with Apple Music and no AirPlay devices available.</li>
+      <li>The notch no longer disappears when the display chosen in Settings is missing or was renamed, as macOS 27 does with the built-in display. It now falls back to another display until yours is back.</li>
+      <li>On macOS 27, you can open the notch by hovering again while it is hidden in fullscreen apps.</li>
+      <li>The macOS volume or brightness indicator no longer stays stuck on screen, and it works again after you quit Isle.</li>
+      <li>Clipboard history now skips passwords and other content that apps mark as private.</li>
+      <li>Fixed the recurring &quot;memory usage is high&quot; alert: it counted memory Isle had already given back.</li>
+      <li>Much lower memory and CPU use with large Claude Code sessions: Isle now reads only what was added to a transcript instead of the whole file.</li>
+      <li>Clipboard settings now show the actual history shortcut (⇧⌘C by default) instead of the wrong one.</li>
+    </ul>
+</body>
+</html>
+            ]]></description>
+            <pubDate>Wed, 16 Dec 2026 10:07:41 +0000</pubDate>
+            <enclosure
+                url="https://github.com/rgranet/isle/releases/download/v1.3.1/Isle-1.3.1.dmg"
+                length="25865024"
+                type="application/octet-stream"
+                sparkle:edSignature="9tWTlUEBEWabQUTnwED87/YGIa5pPK0YBgDL83WcKJiZVk8oftNhMmRMv2p4V574HVqJYCb/OEdNwVnsCwVMBQ==" />
+        </item>
+        <item>
             <title>Isle 1.3.0</title>
             <link>https://github.com/rgranet/isle/releases/tag/v1.3.0</link>
             <sparkle:version>24</sparkle:version>
