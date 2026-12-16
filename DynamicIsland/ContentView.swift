@@ -203,6 +203,7 @@ struct ContentView: View {
     @State private var hoverClickLocalMonitor: Any?
     @State private var stickyTerminalClickMonitor: Any?
     @State private var hiddenEdgeHoverPollingTask: Task<Void, Never>?
+    @State private var fullscreenPointerMonitor: Any?
     @State private var isHoveringClosedMusicWaveformControl: Bool = false
 
     @State private var gestureProgress: CGFloat = .zero
@@ -972,11 +973,17 @@ struct ContentView: View {
                     enqueueMusicControlWindowSync(forceRefresh: true)
                 }
             }
+            // Follows every input (fullscreen hide, lock state, screen), so the monitor
+            // also comes back after unlocking with the notch hidden in fullscreen.
+            .onChange(of: needsFullscreenPointerMonitor, initial: true) { _, _ in
+                syncFullscreenPointerMonitor()
+            }
             .onDisappear {
                 hoverTask?.cancel()
                 stopHoverClickMonitor()
                 removeStickyTerminalClickMonitor()
                 stopHiddenEdgeHoverPolling()
+                stopFullscreenPointerMonitor()
                 cancelMusicControlWindowSync()
                 hideMusicControlWindow()
                 cancelMusicControlVisibilityTimer()
@@ -2096,7 +2103,9 @@ struct ContentView: View {
             x: screen.frame.midX - activationWidth / 2,
             y: screen.frame.maxY - activationHeight,
             width: activationWidth,
-            height: activationHeight
+            // `CGRect.contains` excludes the max edge, and a pointer pushed against
+            // the top of the screen sits exactly on it.
+            height: activationHeight + 1
         )
 
         return activationRect.contains(location)
@@ -2124,6 +2133,60 @@ struct ContentView: View {
     private func stopHiddenEdgeHoverPolling() {
         hiddenEdgeHoverPollingTask?.cancel()
         hiddenEdgeHoverPollingTask = nil
+    }
+
+    /// Whether hover has to be followed from the pointer position. On macOS 27 a
+    /// fullscreen Space keeps the top edge of a notched display for its own menu bar
+    /// reveal, so the notch window never receives hover there and could not be opened
+    /// while hidden in fullscreen.
+    private var needsFullscreenPointerMonitor: Bool {
+        guard #available(macOS 27, *) else { return false }
+        return vm.hideOnClosed && interactionsEnabled && !isNonNotchScreen
+    }
+
+    /// Event-driven (no polling), and installed only while the notch hides in
+    /// fullscreen. Global monitors skip events delivered to our own windows, so this
+    /// never competes with the panel's `.onHover`.
+    private func syncFullscreenPointerMonitor() {
+        guard needsFullscreenPointerMonitor else {
+            stopFullscreenPointerMonitor()
+            return
+        }
+        guard fullscreenPointerMonitor == nil else { return }
+
+        fullscreenPointerMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved]) { _ in
+            Task { @MainActor in
+                self.handleFullscreenPointerMove()
+            }
+        }
+    }
+
+    private func handleFullscreenPointerMove() {
+        guard needsFullscreenPointerMonitor else { return }
+
+        let location = NSEvent.mouseLocation
+        let inside = hiddenHoverActivationContainsMouse(location)
+            || (vm.notchState == .open && isPointInsideNotchWindow(location))
+
+        if inside {
+            if !isHovering { handleHover(true) }
+        } else if isHovering {
+            // Same grace as `handleHover`: a tab switch can shrink the panel away
+            // from a pointer that did not move.
+            guard Date().timeIntervalSince(lastTabSwitchDate) >= 1.0 else { return }
+            // Exit right away: `handleHover(false)` restarts its delay on each call,
+            // so a pointer that keeps moving would never close the notch.
+            hoverTask?.cancel()
+            stopHoverClickMonitor()
+            finishHoverExit()
+        }
+    }
+
+    private func stopFullscreenPointerMonitor() {
+        if let fullscreenPointerMonitor {
+            NSEvent.removeMonitor(fullscreenPointerMonitor)
+            self.fullscreenPointerMonitor = nil
+        }
     }
 
     private func startHoverClickMonitor() {
@@ -2275,21 +2338,25 @@ struct ContentView: View {
                 guard !Task.isCancelled else { return }
 
                 await MainActor.run {
-                    withAnimation(.bouncy.speed(1.2)) {
-                        self.isHovering = false
-                    }
-
-                    if self.vm.notchState == .open && !self.shouldPreventAutoClose() {
-                        self.vm.close()
-                    } else if self.vm.notchState == .open
-                                && Defaults[.terminalStickyMode]
-                                && self.coordinator.currentView == .terminal {
-                        // Re-sync monitor state through one code path to avoid
-                        // monitor lifecycle races between hover and state updates.
-                        self.syncStickyTerminalOutsideClickMonitor()
-                    }
+                    self.finishHoverExit()
                 }
             }
+        }
+    }
+
+    private func finishHoverExit() {
+        withAnimation(.bouncy.speed(1.2)) {
+            isHovering = false
+        }
+
+        if vm.notchState == .open && !shouldPreventAutoClose() {
+            vm.close()
+        } else if vm.notchState == .open
+                    && Defaults[.terminalStickyMode]
+                    && coordinator.currentView == .terminal {
+            // Re-sync monitor state through one code path to avoid
+            // monitor lifecycle races between hover and state updates.
+            syncStickyTerminalOutsideClickMonitor()
         }
     }
 
