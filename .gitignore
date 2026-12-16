@@ -139,6 +139,8 @@ referenceimages
 PrivateWorks
 
 *.py
+!tests/test_privacy_configuration.py
+!tests/test_timer_lifecycle.py
 *.sh
 comparison_report.json
 *.txt
@@ -159,3 +161,10 @@ mew-notch/
 /builds/
 /appdmg.json
 COMPREHENSIVE_DOCUMENTATION.md
+implementation_plan.md
+walkthrough.md
+TemporaryAssets/
+*.profraw
+
+# Timer alert regression runner
+!tests/run_timer_alert_regression.sh

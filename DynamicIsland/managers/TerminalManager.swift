@@ -18,6 +18,7 @@
  */
 
 import AppKit
+import Combine
 import Foundation
 import SwiftUI
 import SwiftTerm
@@ -41,15 +42,54 @@ import Defaults
 /// (recorded during the transient removal) but the child kept its previous
 /// large frame.
 final class StableTerminalContainerView: NSView {
+    /// Identifies the gutter tint view so `resizeSubviews` can keep its ring mask in sync.
+    static let gutterTintIdentifier = NSUserInterfaceItemIdentifier("terminalGutterTint")
+    /// Identifies the custom scroll knob overlay so `resizeSubviews` leaves its frame
+    /// alone (it's positioned from the scroll state, not stretched to fill the bounds).
+    static let scrollKnobIdentifier = NSUserInterfaceItemIdentifier("terminalScrollKnob")
+
     override func resizeSubviews(withOldSize oldSize: NSSize) {
         let size = bounds.size
         // Block degenerate sizes — the terminal would collapse to 2×1
         guard size.width >= 10, size.height >= 10 else { return }
         // Manually fill children to bounds — bypasses autoresizing math
         // that breaks when oldSize was zero but child kept its old frame.
+        // The terminal view gets an inner inset so glyphs don't hug the edge;
+        // the frosted blur underlay and the gutter tint stay full-bleed to the
+        // rounded clip (the tint is masked to the ring so it only fills the inset
+        // gutter, matching the terminal background without doubling over it).
+        let inset = notchTerminalInnerTextInset
+        let terminalFrame = bounds.insetBy(dx: inset, dy: inset)
         for child in subviews {
-            child.frame = bounds
+            if child is LocalProcessTerminalView {
+                child.frame = terminalFrame
+            } else if child.identifier == Self.scrollKnobIdentifier {
+                // Positioned from scroll state in `updateScrollKnob`; don't stretch it.
+                continue
+            } else {
+                child.frame = bounds
+                if child.identifier == Self.gutterTintIdentifier {
+                    Self.applyGutterMask(to: child, bounds: bounds, hole: terminalFrame)
+                }
+            }
         }
+        MainActor.assumeIsolated {
+            TerminalManager.shared.refreshScrollKnobLayout()
+        }
+    }
+
+    /// Masks `view` to the gutter ring: the full bounds minus the inset `hole`
+    /// where the terminal sits, using the even-odd fill rule.
+    static func applyGutterMask(to view: NSView, bounds: CGRect, hole: CGRect) {
+        let localBounds = CGRect(origin: .zero, size: bounds.size)
+        let mask = (view.layer?.mask as? CAShapeLayer) ?? CAShapeLayer()
+        mask.fillRule = .evenOdd
+        let path = CGMutablePath()
+        path.addRect(localBounds)
+        path.addRect(CGRect(x: hole.minX, y: hole.minY, width: hole.width, height: hole.height))
+        mask.path = path
+        mask.frame = localBounds
+        view.layer?.mask = mask
     }
 
     override func viewDidMoveToWindow() {
@@ -63,6 +103,37 @@ final class StableTerminalContainerView: NSView {
         Task { @MainActor in
             TerminalManager.shared.refreshTerminalAppearanceIfNeeded()
         }
+    }
+}
+
+// MARK: - Scroll Knob Overlay
+
+/// Layer-backed rounded knob drawn on top of the terminal as a custom scrollbar.
+///
+/// SwiftTerm's built-in `NSScroller` is layer-backed and renders its knob via CoreUI,
+/// which ignores `drawKnob`/`drawKnobSlot` overrides — so we can't restyle it directly.
+/// Instead we hide that scroller and render this view ourselves, driven by the
+/// scroller's live values (`doubleValue`, `knobProportion`, `isEnabled`) via KVO.
+///
+/// `hitTest` returns nil so clicks and scroll-wheel events pass straight through to
+/// the terminal underneath.
+final class TerminalScrollKnobView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
+// MARK: - Notch Terminal View
+
+/// SwiftTerm's terminal view with the input-method window level `NSTextView` reports.
+///
+/// The notch panel sits above the menu bar (`.mainMenu + 3`). Input methods place
+/// their candidate window at the level returned by `NSTextInputClient.windowLevel()`,
+/// and without it they assume a regular floating window, so the candidate list
+/// opened under the notch and was hidden while composing (for example Chinese
+/// Pinyin) in the Terminal tab. Notes is unaffected because `NSTextView` already
+/// answers with its window's level.
+final class NotchLocalProcessTerminalView: LocalProcessTerminalView {
+    @objc func windowLevel() -> Int {
+        (window?.level ?? .floating).rawValue
     }
 }
 
@@ -84,7 +155,19 @@ class TerminalManager: ObservableObject {
     @Published var isProcessRunning: Bool = false
 
     /// The current terminal title reported by the shell.
-    @Published var terminalTitle: String = "Terminal"
+    @Published var terminalTitle: String = "Terminal" {
+        didSet { panelController?.setTitle(terminalTitle) }
+    }
+
+    /// Whether the terminal is in its floating window rather than the notch tab.
+    @Published private(set) var isPoppedOut = false
+    private var panelController: TerminalPanelController?
+
+    /// SwiftTerm holds its process delegate weakly, and the delegate is the
+    /// notch representable's coordinator, which goes away whenever the notch
+    /// tab does. Kept here so titles and exits still arrive while the terminal
+    /// is popped out or the notch is closed.
+    private var retainedProcessDelegate: LocalProcessTerminalViewDelegate?
 
     /// Stable container returned to SwiftUI — never deallocated.
     /// Uses `StableTerminalContainerView` to prevent zero-frame transients
@@ -100,6 +183,27 @@ class TerminalManager: ObservableObject {
     /// The actual terminal view (child of `containerView`).
     private(set) var terminalView: LocalProcessTerminalView?
 
+    /// SwiftTerm's built-in scroller (kept as the data source for our custom knob).
+    private weak var terminalScroller: NSScroller?
+
+    /// KVO of the scroller's value/proportion/enabled state that drives the knob.
+    private var scrollerObservations: [NSKeyValueObservation] = []
+
+    /// Custom rounded scrollbar knob rendered on top of the terminal.
+    private lazy var scrollKnobView: TerminalScrollKnobView = {
+        let v = TerminalScrollKnobView()
+        v.identifier = StableTerminalContainerView.scrollKnobIdentifier
+        v.wantsLayer = true
+        v.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.45).cgColor
+        v.alphaValue = 0
+        return v
+    }()
+
+    /// Thickness of the custom scroll knob, and its margins inside the terminal.
+    private let scrollKnobThickness: CGFloat = 6
+    private let scrollKnobEndInset: CGFloat = 3
+    private let scrollKnobRightMargin: CGFloat = 2
+
     /// Frosted blur of desktop/content behind the terminal; always below `terminalView`.
     private lazy var terminalBackgroundEffectView: NSVisualEffectView = {
         let v = NSVisualEffectView()
@@ -111,13 +215,73 @@ class TerminalManager: ObservableObject {
         return v
     }()
 
-    private init() {}
+    /// Tinted ring that fills the inset gutter with the terminal's background color
+    /// so the inset text isn't surrounded by a bare-blur "ring".  Sits above the
+    /// blur and below `terminalView`; masked to the gutter so it never doubles the
+    /// translucent background over the terminal's own cells.
+    private lazy var terminalGutterTintView: NSView = {
+        let v = NSView()
+        v.identifier = StableTerminalContainerView.gutterTintIdentifier
+        v.wantsLayer = true
+        v.layer?.backgroundColor = NSColor.clear.cgColor
+        v.autoresizingMask = [.width, .height]
+        return v
+    }()
+
+    /// A command the user chose to leave by switching tabs while it ran; the
+    /// notch stops opening to the terminal for it (see `shouldOpenToTerminal`).
+    private var dismissedCommandProcessGroup: pid_t?
+    private var cancellables = Set<AnyCancellable>()
+
+    private init() {
+        DynamicIslandViewCoordinator.shared.$currentView
+            .removeDuplicates()
+            .scan((previous: NotchViews?.none, current: NotchViews?.none)) { ($0.current, $1) }
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] change in
+                guard let self, change.previous == .terminal, change.current != .terminal else { return }
+                self.dismissedCommandProcessGroup = self.foregroundCommandProcessGroup
+            }
+            .store(in: &cancellables)
+
+        Defaults.publisher(.enableTerminalFeature, options: [])
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] change in
+                if !change.newValue { self?.returnToNotch() }
+            }
+            .store(in: &cancellables)
+    }
+
+    // MARK: - Running command
+
+    /// The process group in the terminal's foreground when it is not the shell
+    /// itself, i.e. a command started from the prompt is still running. `nil` at
+    /// the prompt or when no shell is running. A single `tcgetpgrp` on the pty,
+    /// read only when asked — nothing polls.
+    var foregroundCommandProcessGroup: pid_t? {
+        guard isProcessRunning, let process = terminalView?.process else { return nil }
+        let fd = process.childfd
+        let shell = process.shellPid
+        guard fd >= 0, shell > 0 else { return nil }
+        let group = tcgetpgrp(fd)
+        guard group > 0, group != shell else { return nil }
+        return group
+    }
+
+    /// Whether the notch should open on the terminal tab: the setting is on and
+    /// a command is running that the user has not already switched away from.
+    func shouldOpenToTerminal() -> Bool {
+        guard !isPoppedOut, Defaults[.terminalOpenWhileCommandRuns], Defaults[.enableTerminalFeature],
+              let group = foregroundCommandProcessGroup else { return false }
+        return group != dismissedCommandProcessGroup
+    }
 
     // MARK: - Lifecycle
 
     /// Ensures the terminal view exists inside the container and returns the container.
     /// Call this from the `NSViewRepresentable` wrapper.
     func ensureTerminalView(delegate: LocalProcessTerminalViewDelegate) {
+        retainedProcessDelegate = delegate
         if let existing = terminalView, existing.superview === containerView {
             // Already mounted — just re-wire the delegate in case the coordinator changed.
             existing.processDelegate = delegate
@@ -137,7 +301,7 @@ class TerminalManager: ObservableObject {
         // Replace only the terminal view - keep the blur underlay between restarts.
         terminalView?.removeFromSuperview()
 
-        let view = LocalProcessTerminalView(frame: initialFrame)
+        let view = NotchLocalProcessTerminalView(frame: initialFrame)
         view.autoresizingMask = [.width, .height]
 
         // Apply all settings from Defaults
@@ -148,14 +312,42 @@ class TerminalManager: ObservableObject {
         if terminalBackgroundEffectView.superview == nil {
             containerView.addSubview(terminalBackgroundEffectView)
         }
+        if terminalGutterTintView.superview == nil {
+            containerView.addSubview(
+                terminalGutterTintView,
+                positioned: .above,
+                relativeTo: terminalBackgroundEffectView
+            )
+        }
+        updateGutterTintColor()
         containerView.addSubview(view)
         terminalView = view
 
-        // If the container already has a valid size, snap the child to it.
+        // Keep the custom scroll knob above the terminal (re-add to bring to front).
+        scrollKnobView.removeFromSuperview()
+        containerView.addSubview(scrollKnobView)
+        if let scroller = terminalScroller {
+            updateScrollKnob(from: scroller)
+        }
+
+        // If the container already has a valid size, snap the children to it.
+        // Blur + gutter tint fill the full bounds; the terminal is inset so its
+        // glyphs don't hug the edge, and the gutter tint is masked to the ring.
         let containerSize = containerView.bounds.size
         if containerSize.width >= 10, containerSize.height >= 10 {
-            terminalBackgroundEffectView.frame = containerView.bounds
-            view.frame = containerView.bounds
+            let bounds = containerView.bounds
+            let terminalFrame = bounds.insetBy(
+                dx: notchTerminalInnerTextInset,
+                dy: notchTerminalInnerTextInset
+            )
+            terminalBackgroundEffectView.frame = bounds
+            terminalGutterTintView.frame = bounds
+            StableTerminalContainerView.applyGutterMask(
+                to: terminalGutterTintView,
+                bounds: bounds,
+                hole: terminalFrame
+            )
+            view.frame = terminalFrame
         }
 
         // Apply translucency immediately and again on the next run loop tick.
@@ -187,6 +379,45 @@ class TerminalManager: ObservableObject {
     /// Called when the shell process terminates.
     func processDidTerminate(exitCode: Int32?) {
         isProcessRunning = false
+        // Nothing in the floating window restarts the shell; like a Terminal
+        // window, it closes when its shell exits and a new one starts in the notch.
+        if isPoppedOut {
+            returnToNotch()
+        }
+    }
+
+    // MARK: - Floating window
+
+    /// Moves the terminal into a floating window that stays above other apps.
+    func popOut() {
+        guard !isPoppedOut else {
+            panelController?.show(containerView: containerView)
+            return
+        }
+        isPoppedOut = true
+        // Let SwiftUI take the notch's terminal view down first, so it does not
+        // pull the container back out of the window as it goes.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isPoppedOut else { return }
+            let controller = self.panelController ?? TerminalPanelController { [weak self] in
+                self?.isPoppedOut = false
+            }
+            self.panelController = controller
+            controller.setTitle(self.terminalTitle)
+            controller.show(containerView: self.containerView)
+            self.refreshTerminalAppearanceIfNeeded()
+            self.focusTerminalIfPossible()
+        }
+    }
+
+    /// Closes the floating window; the terminal goes back to its notch tab.
+    func returnToNotch() {
+        guard isPoppedOut else { return }
+        if let panelController, panelController.isVisible {
+            panelController.close()
+        } else {
+            isPoppedOut = false
+        }
     }
 
     /// Restarts the shell by tearing down the old terminal and creating a fresh one.
@@ -263,6 +494,18 @@ class TerminalManager: ObservableObject {
     private func refreshTerminalOpacityAndTranslucency(for view: LocalProcessTerminalView) {
         applyTerminalBackgroundAppearance(to: view)
         synchronizeTerminalTranslucencyPresentation(to: view)
+        updateGutterTintColor()
+    }
+
+    /// Keeps the gutter tint ring matching the terminal's resolved (translucent)
+    /// background color so the inset gutter blends seamlessly with the cells.
+    private func updateGutterTintColor() {
+        let background = resolvedTerminalBackgroundNSColor()
+        terminalGutterTintView.layer?.backgroundColor = background.cgColor
+        // With an opaque background the blur is fully covered and adds nothing,
+        // but a behind-window blur ignores the fade SwiftUI applies during a tab
+        // switch, so it flashed as a grey panel while the terminal faded in.
+        terminalBackgroundEffectView.isHidden = background.alphaComponent >= 1
     }
 
     // MARK: - Settings Application
@@ -301,6 +544,75 @@ class TerminalManager: ObservableObject {
         view.useBrightColors = Defaults[.terminalBoldAsBright]
 
         refreshTerminalOpacityAndTranslucency(for: view)
+        styleTerminalScroller(for: view)
+    }
+
+    /// Hides SwiftTerm's built-in scroller and wires KVO so its live scroll state
+    /// drives our custom `scrollKnobView` (see `TerminalScrollKnobView`).
+    private func styleTerminalScroller(for view: LocalProcessTerminalView) {
+        guard let scroller = view.subviews.compactMap({ $0 as? NSScroller }).first else { return }
+        terminalScroller = scroller
+        // Hide SwiftTerm's own scroller drawing; it stays alive as our data source.
+        scroller.alphaValue = 0
+
+        scrollerObservations.forEach { $0.invalidate() }
+        scrollerObservations = []
+        let onChange: (NSScroller) -> Void = { scroller in
+            MainActor.assumeIsolated {
+                TerminalManager.shared.updateScrollKnob(from: scroller)
+            }
+        }
+        scrollerObservations = [
+            scroller.observe(\.doubleValue, options: [.new]) { s, _ in onChange(s) },
+            scroller.observe(\.knobProportion, options: [.new]) { s, _ in onChange(s) },
+            scroller.observe(\.isEnabled, options: [.new]) { s, _ in onChange(s) }
+        ]
+        updateScrollKnob(from: scroller)
+    }
+
+    /// Re-runs the knob layout using the current scroller state (e.g. after a resize).
+    func refreshScrollKnobLayout() {
+        guard let scroller = terminalScroller else { return }
+        updateScrollKnob(from: scroller)
+    }
+
+    /// Positions and shows/hides the custom scroll knob from the scroller's state.
+    private func updateScrollKnob(from scroller: NSScroller) {
+        guard scrollKnobView.superview === containerView else { return }
+
+        guard scroller.isEnabled else {
+            scrollKnobView.animator().alphaValue = 0
+            return
+        }
+
+        let bounds = containerView.bounds
+        guard bounds.width >= 10, bounds.height >= 10 else { return }
+
+        // Track lives inside the inset terminal area, along its right edge.
+        let terminalFrame = bounds.insetBy(
+            dx: notchTerminalInnerTextInset,
+            dy: notchTerminalInnerTextInset
+        )
+        let thickness = scrollKnobThickness
+        let trackTopY = terminalFrame.maxY - scrollKnobEndInset      // visual top (non-flipped)
+        let trackBottomY = terminalFrame.minY + scrollKnobEndInset
+        let trackHeight = max(0, trackTopY - trackBottomY)
+        guard trackHeight > thickness else {
+            scrollKnobView.animator().alphaValue = 0
+            return
+        }
+
+        let proportion = max(0.04, min(1.0, CGFloat(scroller.knobProportion)))
+        let knobHeight = max(thickness * 2, proportion * trackHeight)
+        let travel = max(0, trackHeight - knobHeight)
+        // doubleValue: 0 = top of scrollback, 1 = bottom (current); y grows upward.
+        let value = max(0, min(1, CGFloat(scroller.doubleValue)))
+        let knobMinY = trackBottomY + (1 - value) * travel
+        let x = terminalFrame.maxX - thickness - scrollKnobRightMargin
+
+        scrollKnobView.frame = NSRect(x: x, y: knobMinY, width: thickness, height: knobHeight)
+        scrollKnobView.layer?.cornerRadius = thickness / 2
+        scrollKnobView.animator().alphaValue = 1
     }
 
     /// Updates font size on the live terminal view.
@@ -411,7 +723,7 @@ class TerminalManager: ObservableObject {
 
     /// Resigns terminal focus before closing notch to avoid stale responder state.
     func resignTerminalFirstResponderIfNeeded() {
-        guard let view = terminalView else { return }
+        guard !isPoppedOut, let view = terminalView else { return }
         guard let window = containerView.window ?? view.window else { return }
         guard window.firstResponder === view else { return }
         _ = window.makeFirstResponder(nil)
@@ -467,12 +779,12 @@ enum TerminalCursorStyleOption: String, CaseIterable, Defaults.Serializable {
 
     var displayName: String {
         switch self {
-        case .blinkBlock: return "Block (blinking)"
-        case .steadyBlock: return "Block (steady)"
-        case .blinkUnderline: return "Underline (blinking)"
-        case .steadyUnderline: return "Underline (steady)"
-        case .blinkBar: return "Bar (blinking)"
-        case .steadyBar: return "Bar (steady)"
+        case .blinkBlock: return String(localized: "Block (blinking)")
+        case .steadyBlock: return String(localized: "Block (steady)")
+        case .blinkUnderline: return String(localized: "Underline (blinking)")
+        case .steadyUnderline: return String(localized: "Underline (steady)")
+        case .blinkBar: return String(localized: "Bar (blinking)")
+        case .steadyBar: return String(localized: "Bar (steady)")
         }
     }
 }

@@ -119,7 +119,7 @@ struct IdleAnimationsSettingsSection: View {
             }
         } header: {
             HStack {
-                Text("Idle Animation Style")
+                Text("Idle animation style")
                 Spacer()
                 if showNotHumanFace {
                     Text("\(customIdleAnimations.count) animations")
@@ -209,7 +209,7 @@ struct IdleAnimationsSettingsSection: View {
         .alert("Import Error", isPresented: $showingError) {
             Button("OK") { }
         } message: {
-            Text(importError ?? "Unknown error occurred")
+            Text(importError ?? String(localized: "An unknown error occurred."))
         }
     }
     

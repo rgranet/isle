@@ -24,10 +24,13 @@ import Foundation
 import OSLog
 import os
 
-final class SystemTimerBridge {
+final class SystemTimerBridge: ObservableObject {
     static let shared = SystemTimerBridge()
 
     private let logger = os.Logger(subsystem: "com.Ebullioscopic.Atoll", category: "SystemTimerBridge")
+
+    // Cached so layout reads (allowsManualInteraction) don't enumerate running apps.
+    @Published private(set) var canControlClockTimer = false
 
     private struct TimerMetadata: Equatable {
         enum State: Int {
@@ -61,13 +64,6 @@ final class SystemTimerBridge {
         let paused: Bool
     }
 
-    private struct LogTimerEntry {
-        let identifier: String
-        let state: String?
-        let title: String?
-        let duration: Double?
-    }
-
     private let domain = "com.apple.mobiletimerd" as CFString
     private let preferencesPath = (NSHomeDirectory() as NSString)
         .appendingPathComponent("Library/Preferences/com.apple.mobiletimerd.plist")
@@ -83,29 +79,86 @@ final class SystemTimerBridge {
     private var logPipe: Pipe?
     private var logBuffer = Data()
     private var logRestartWorkItem: DispatchWorkItem?
-    private var logPreferredName: String?
-    private var logPreferredDuration: TimeInterval?
-    private var logIdentifier: String?
-    private var logDidCompleteActiveTimer = false
+    private var logStartedAt: Date?
+    private var logRestartPolicy = LogStreamRestartPolicy()
+    private var mirror = ClockTimerMirror()
+    private var verificationWorkItem: DispatchWorkItem?
+    private let mirrorVerificationDelay: TimeInterval = 1.5
     private var nonJSONLogLineCount = 0
+
+    // Coalesce high-frequency timer updates onto main; unthrottled firehose freezes the menu bar.
+    private struct PendingMainUpdate {
+        let remaining: TimeInterval
+        /// When set, remaining time is recomputed from it at delivery.
+        var endDate: Date? = nil
+        let total: TimeInterval
+        let paused: Bool
+        let name: String
+    }
+    private var pendingMainUpdate: PendingMainUpdate?
+    private var mainDispatchScheduled = false
+    private var lastMainDispatch: Date?
+    private let minMainDispatchInterval: TimeInterval = 0.25
+    private let maxLogBufferBytes = 1_048_576 // 1 MB; drop backlog beyond this
 
     private var menuExtra: AXUIElement?
     private var fileDescriptor: CInt = -1
     private var fileMonitor: DispatchSourceFileSystemObject?
     private var ticker: DispatchSourceTimer?
     private var defaultsCancellable: AnyCancellable?
+    private var workspaceCancellables = Set<AnyCancellable>()
 
     private var didWarnAboutAccessibility = false
 
+    private func refreshClockControlCapability() {
+        canControlClockTimer = Defaults[.mirrorSystemTimer]
+            && AXIsProcessTrusted()
+            && !NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.clock").isEmpty
+    }
+
+    private func observeClockAppLifecycle() {
+        let center = NSWorkspace.shared.notificationCenter
+        workspaceCancellables.insert(
+            center.publisher(for: NSWorkspace.didLaunchApplicationNotification)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] note in
+                    guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                          app.bundleIdentifier == "com.apple.clock" else { return }
+                    self?.refreshClockControlCapability()
+                }
+        )
+        workspaceCancellables.insert(
+            center.publisher(for: NSWorkspace.didTerminateApplicationNotification)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] note in
+                    guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                          app.bundleIdentifier == "com.apple.clock" else { return }
+                    self?.refreshClockControlCapability()
+                }
+        )
+        // AX trust can be granted while the app stays running; refresh on foreground.
+        workspaceCancellables.insert(
+            NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] _ in
+                    self?.refreshClockControlCapability()
+                }
+        )
+    }
+
     private init() {
         logDebug("Initializing SystemTimerBridge (mirror enabled: \(Defaults[.mirrorSystemTimer]))")
+        refreshClockControlCapability()
+        observeClockAppLifecycle()
         defaultsCancellable = Defaults.publisher(.mirrorSystemTimer, options: [])
             .sink { [weak self] change in
                 if change.newValue {
                     self?.logDebug("mirrorSystemTimer enabled via Defaults change")
+                    self?.refreshClockControlCapability()
                     self?.startIfNeeded()
                 } else {
                     self?.logDebug("mirrorSystemTimer disabled via Defaults change; stopping monitor")
+                    self?.refreshClockControlCapability()
                     self?.stopMonitoring(clearTimer: true)
                 }
             }
@@ -132,6 +185,7 @@ final class SystemTimerBridge {
             guard let self else { return }
             guard !self.isMonitoring else { return }
             self.logInfo("Starting monitoring pipeline")
+            self.logRestartPolicy.reset()
 
             self.refreshMetadata()
             self.startFileMonitor()
@@ -184,12 +238,11 @@ final class SystemTimerBridge {
             self.latestRemaining = nil
             self.latestPaused = false
             self.latestUpdateTimestamp = nil
-            self.logPreferredName = nil
-            self.logPreferredDuration = nil
-            self.logIdentifier = nil
-            self.logDidCompleteActiveTimer = false
+            self.mirror.reset()
+            self.cancelMirrorVerification()
             self.logRestartWorkItem?.cancel()
             self.logRestartWorkItem = nil
+            self.pendingMainUpdate = nil
 
             if clearTimer {
                 self.logDebug("Clearing external timer state via TimerManager")
@@ -219,7 +272,14 @@ final class SystemTimerBridge {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/log")
+        // Exclude MobileTimer XPC/alarm connection chatter, Clock's 4 Hz UI ticks and the
+        // per-timer sound/storage dumps; pure noise that floods the pipe.
         let predicate = "subsystem == \"com.apple.mobiletimer.logging\""
+            + " AND category IN {\"Timers\", \"App\"}"
+            + " AND NOT eventMessage CONTAINS \"MTXPCConnectionProvider\""
+            + " AND NOT eventMessage CONTAINS \"MTAlarmManager\""
+            + " AND NOT eventMessage ENDSWITH \"timerTick\""
+            + " AND NOT eventMessage CONTAINS \"returning timer\""
         process.arguments = [
             "stream",
             "--style",
@@ -238,9 +298,7 @@ final class SystemTimerBridge {
         nonJSONLogLineCount = 0
         logPipe = outputPipe
 
-        outputPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let data = handle.availableData
-            guard !data.isEmpty else { return }
+        outputPipe.fileHandleForReading.readUntilEOF { [weak self] data in
             self?.queue.async { [weak self] in
                 self?.consumeLogData(data)
             }
@@ -255,6 +313,7 @@ final class SystemTimerBridge {
         do {
             try process.run()
             logProcess = process
+            logStartedAt = Date()
             logInfo("Log stream started (pid: \(process.processIdentifier))")
             return true
         } catch {
@@ -293,7 +352,8 @@ final class SystemTimerBridge {
         logPipe = nil
         logProcess = nil
         logBuffer.removeAll(keepingCapacity: false)
-        logError("Log stream exited unexpectedly; scheduling restart")
+        let runtime = logStartedAt.map { Date().timeIntervalSince($0) } ?? 0
+        logStartedAt = nil
 
         guard Defaults[.mirrorSystemTimer] else { return }
 
@@ -301,10 +361,16 @@ final class SystemTimerBridge {
             setupTicker()
         }
 
-        scheduleLogStreamRestart()
+        guard let delay = logRestartPolicy.restartDelay(afterRuntime: runtime, baseDelay: 2.0) else {
+            logError("Log stream keeps exiting right away (Developer Tools access denied?); not restarting it this session")
+            return
+        }
+
+        logError("Log stream exited unexpectedly; scheduling restart")
+        scheduleLogStreamRestart(after: delay)
     }
 
-    private func scheduleLogStreamRestart() {
+    private func scheduleLogStreamRestart(after delay: TimeInterval) {
         logRestartWorkItem?.cancel()
 
         let workItem = DispatchWorkItem { [weak self] in
@@ -317,12 +383,19 @@ final class SystemTimerBridge {
         }
 
         logRestartWorkItem = workItem
-        queue.asyncAfter(deadline: .now() + 2.0, execute: workItem)
-        logDebug("Scheduled log stream restart in 2s")
+        queue.asyncAfter(deadline: .now() + delay, execute: workItem)
+        logDebug("Scheduled log stream restart in \(Int(delay))s")
     }
 
     private func consumeLogData(_ data: Data) {
         logBuffer.append(data)
+
+        // Drop backlog if the stream outpaces parsing; prevents unbounded growth during a storm.
+        if logBuffer.count > maxLogBufferBytes {
+            logError("Log buffer exceeded \(maxLogBufferBytes) bytes; dropping backlog to protect the run loop")
+            logBuffer.removeAll(keepingCapacity: false)
+            return
+        }
 
         while let newlineIndex = logBuffer.firstIndex(of: UInt8(10)) {
             let lineData = Data(logBuffer[..<newlineIndex])
@@ -393,7 +466,7 @@ final class SystemTimerBridge {
             return
         }
 
-        if logProcess != nil, logIdentifier != nil {
+        if logProcess != nil, mirror.isTracking {
             logDebug("Skipping AX poll: log stream already tracking timer")
             return
         }
@@ -437,7 +510,7 @@ final class SystemTimerBridge {
 
         latestUpdateTimestamp = Date()
 
-        let durationFromMetadata = logPreferredDuration ?? metadata?.duration ?? 0
+        let durationFromMetadata = metadata?.duration ?? 0
         if let metadata, metadata.state == .running || metadata.state == .paused {
             if durationFromMetadata > 0, (initialTotalDuration ?? 0) < durationFromMetadata {
                 initialTotalDuration = durationFromMetadata
@@ -453,50 +526,81 @@ final class SystemTimerBridge {
         let baseTotal = max(durationFromMetadata, remaining > 0 ? remaining : 0)
         let total = initialTotalDuration ?? baseTotal
 
-        let trimmedLogName = logPreferredName?.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedMetadataName = metadata?.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let displayName: String
 
-        if let name = trimmedLogName, !name.isEmpty {
-            displayName = name
-        } else if let name = trimmedMetadataName, !name.isEmpty {
+        if let name = trimmedMetadataName, !name.isEmpty {
             displayName = name
         } else {
             displayName = "Clock Timer"
         }
 
+        scheduleMainUpdate(
+            PendingMainUpdate(remaining: remaining, total: total, paused: paused, name: displayName)
+        )
+    }
+
+    /// Throttles updates to ≤1/`minMainDispatchInterval` (latest wins); completion bypasses so end isn't dropped. Runs on serial `queue`, no locking needed.
+    private func scheduleMainUpdate(_ update: PendingMainUpdate) {
+        let isCompletion = update.remaining <= 0
+        pendingMainUpdate = update
+
+        if mainDispatchScheduled, !isCompletion { return }
+
+        var delay: TimeInterval = 0
+        if !isCompletion, let last = lastMainDispatch {
+            let elapsed = Date().timeIntervalSince(last)
+            if elapsed < minMainDispatchInterval {
+                delay = minMainDispatchInterval - elapsed
+            }
+        }
+
+        mainDispatchScheduled = true
+        queue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            self?.flushMainUpdate()
+        }
+    }
+
+    private func flushMainUpdate() {
+        mainDispatchScheduled = false
+        guard let update = pendingMainUpdate else { return }
+        pendingMainUpdate = nil
+        lastMainDispatch = Date()
+
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            if TimerManager.shared.isExternalTimerActive {
-                self.logDebug("Updating existing external timer (total: \(total))")
-                TimerManager.shared.updateExternalTimer(
-                    remaining: remaining,
-                    totalDuration: total,
-                    isPaused: paused,
-                    name: displayName
-                )
-            } else {
-                self.logInfo("Adopting system timer as external source (name: \(displayName))")
-                TimerManager.shared.adoptExternalTimer(
-                    name: displayName,
-                    totalDuration: total,
-                    remaining: remaining,
-                    isPaused: paused
-                )
-            }
+            let remaining = update.endDate.map { max(0, $0.timeIntervalSinceNow) } ?? update.remaining
 
             if remaining <= 0 {
-                self.logDidCompleteActiveTimer = true
+                // Nothing to complete once the mirror closed or already finished locally.
+                guard TimerManager.shared.isExternalTimerActive, !TimerManager.shared.isFinished else { return }
                 self.logInfo("System timer reported completion")
                 TimerManager.shared.completeExternalTimer()
+                return
+            }
+
+            if TimerManager.shared.isExternalTimerActive {
+                self.logDebug("Updating existing external timer (total: \(update.total))")
+                TimerManager.shared.updateExternalTimer(
+                    remaining: remaining,
+                    totalDuration: update.total,
+                    isPaused: update.paused,
+                    name: update.name
+                )
             } else {
-                self.logDidCompleteActiveTimer = false
+                self.logInfo("Adopting system timer as external source (name: \(update.name))")
+                TimerManager.shared.adoptExternalTimer(
+                    name: update.name,
+                    totalDuration: update.total,
+                    remaining: remaining,
+                    isPaused: update.paused
+                )
             }
         }
     }
 
     private func handleMissingMenuExtra() {
-        guard logIdentifier == nil else { return }
+        guard !mirror.isTracking else { return }
         guard TimerManager.shared.isExternalTimerActive else { return }
 
         logDebug("Timer menu extra missing; ending external timer")
@@ -507,322 +611,141 @@ final class SystemTimerBridge {
 
     private func handleLogEvent(_ payload: [String: Any]) {
         guard Defaults[.mirrorSystemTimer] else { return }
-        guard !TimerManager.shared.hasManualTimerRunning else {
-            logDebug("Ignoring log event while manual timer active")
-            return
-        }
+        guard !TimerManager.shared.hasManualTimerRunning else { return }
         guard let message = payload["eventMessage"] as? String, !message.isEmpty else { return }
 
-        logDebug("Log event: \(message)")
+        // No per-line log here: at firehose volume the os_log call is itself a bottleneck.
+        let events = ClockTimerLogParser.events(from: message)
+        guard !events.isEmpty else { return }
 
-        if message.contains("scheduled timers:") {
-            handleScheduledTimersMessage(message)
-        }
-
-        if message.contains("Timer will fire") {
-            handleTimerWillFireMessage(message)
-        }
-
-        if message.contains("remainingTime:") {
-            handleRemainingTimeMessage(message)
-        }
-
-        if message.contains("next timer changed:") {
-            handleNextTimerChangedMessage(message)
-        }
-
-        if message.contains("started timer:") {
-            handleTimerStartedMessage(message)
-        }
-
-        if message.contains("Timer stopped") {
-            handleTimerStoppedMessage(message)
+        // Anchor to when the event was logged, not when the pipe delivered it.
+        let time = (payload["timestamp"] as? String).flatMap { Self.logTimestampFormatter.date(from: $0) } ?? Date()
+        for event in events {
+            handleMirrorEffect(mirror.apply(event, at: time), at: time)
         }
     }
 
-    private func handleScheduledTimersMessage(_ message: String) {
-        let entries = parseLogTimerEntries(from: message)
-        guard !entries.isEmpty else {
-            logDebug("Scheduled timers event without timer entries; preserving state")
+    private static let logTimestampFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm:ss.SSSSSSZ"
+        return formatter
+    }()
+
+    private func handleMirrorEffect(_ effect: ClockTimerMirror.Effect, at time: Date) {
+        switch effect {
+        case .none:
             return
+        case .changed:
+            cancelMirrorVerification()
+            publishMirror()
+        case .ended(let completed):
+            cancelMirrorVerification()
+            logInfo("Clock timer ended (completed: \(completed))")
+            endExternalMirror(completed: completed)
+        case .needsVerification:
+            scheduleMirrorVerification(eventTime: time)
         }
+    }
 
-        let normalizedCurrentId = logIdentifier?.uppercased()
+    /// Sends the mirror's state to TimerManager, which counts down locally from
+    /// the end date; Clock only needs to be heard from when its state changes.
+    private func publishMirror() {
+        guard let phase = mirror.phase else { return }
+        let trimmedTitle = mirror.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = (trimmedTitle?.isEmpty == false) ? trimmedTitle! : "Clock Timer"
 
-        let selectedEntry: LogTimerEntry?
-
-        if let currentId = normalizedCurrentId,
-           let current = entries.first(where: { $0.identifier == currentId }) {
-            selectedEntry = current
-        } else if let active = entries.first(where: { ($0.state == "running" || $0.state == "paused") }) {
-            selectedEntry = active
-        } else if normalizedCurrentId == nil,
-                  let fired = entries.first(where: { $0.state == "fired" }) {
-            selectedEntry = fired
-        } else {
-            selectedEntry = nil
-        }
-
-        guard let entry = selectedEntry else {
-            logDebug("Scheduled timers event did not reference an active timer; keeping existing state")
+        let update: PendingMainUpdate
+        switch phase {
+        case .awaitingEndDate:
             return
+        case .running(let endDate):
+            let remaining = max(0, endDate.timeIntervalSinceNow)
+            update = PendingMainUpdate(remaining: remaining, endDate: endDate, total: mirror.duration, paused: false, name: name)
+        case .paused(let remaining):
+            update = PendingMainUpdate(remaining: remaining, endDate: nil, total: mirror.duration, paused: true, name: name)
+        case .finished:
+            update = PendingMainUpdate(remaining: 0, endDate: nil, total: mirror.duration, paused: false, name: name)
         }
 
-        if let state = entry.state {
-            logDebug("Scheduled timers entry for ID \(entry.identifier) with state \(state)")
-        }
-
-        if normalizedCurrentId == nil {
-            if let state = entry.state, state == "running" || state == "paused" || state == "fired" {
-                setLogIdentifier(entry.identifier)
-            }
-        } else if let currentId = normalizedCurrentId, currentId != entry.identifier {
-            if let state = entry.state, state == "running" || state == "paused" {
-                setLogIdentifier(entry.identifier)
-            } else {
-                logDebug("Ignoring timer entry for ID \(entry.identifier) because state is \(entry.state ?? "unknown")")
-            }
-        }
-
-        if let title = entry.title {
-            let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty, trimmed != "(null)" {
-                logPreferredName = trimmed
-                logDebug("Updated timer name from log: \(trimmed)")
-            }
-        }
-
-        if let duration = entry.duration {
-            if let existing = logPreferredDuration {
-                logPreferredDuration = max(existing, duration)
-            } else {
-                logPreferredDuration = duration
-            }
-
-            if (initialTotalDuration ?? 0) < duration {
-                initialTotalDuration = duration
-            }
-
-            logDebug("Recorded duration from log: \(duration)")
-        }
-
-        guard let state = entry.state else { return }
-
-        switch state {
-        case "paused":
-            if let remaining = latestRemaining {
-                applyLogDrivenUpdate(remaining: remaining, isPaused: true)
-            } else {
-                latestPaused = true
-            }
-        case "running":
-            if let remaining = latestRemaining {
-                applyLogDrivenUpdate(remaining: remaining, isPaused: false)
-            } else {
-                latestPaused = false
-            }
-        case "fired":
-            latestPaused = false
-            applyLogDrivenUpdate(remaining: 0, isPaused: false)
-        case "stopped":
-            latestPaused = false
-            if entry.identifier == normalizedCurrentId {
-                clearLogState(triggerSmoothClose: true)
-            } else {
-                logDebug("Ignoring stopped state for unrelated timer ID: \(entry.identifier)")
-            }
-        default:
-            break
-        }
+        latestRemaining = update.remaining
+        latestPaused = update.paused
+        latestUpdateTimestamp = Date()
+        logDebug("Publishing Clock timer (phase: \(phase), total: \(update.total))")
+        scheduleMainUpdate(update)
     }
 
-    private func handleTimerWillFireMessage(_ message: String) {
-        guard logIdentifier != nil else { return }
-                guard let minutesString = captureFirstMatch(pattern: "Timer will fire\\s+([0-9.]+)\\s+minutes?", in: message),
-                            let minutes = Double(minutesString) else { return }
-
-        let seconds = minutes * 60
-        logDebug("Timer will fire in \(seconds) seconds")
-        applyLogDrivenUpdate(remaining: seconds, isPaused: latestPaused)
-    }
-
-    private func handleRemainingTimeMessage(_ message: String) {
-        guard let valueString = captureFirstMatch(pattern: "remainingTime:\\s*([-0-9.]+)", in: message),
-              let remaining = Double(valueString) else { return }
-
-        logDebug("Remaining time from log: \(remaining)")
-        applyLogDrivenUpdate(remaining: remaining, isPaused: latestPaused)
-    }
-
-    private func handleNextTimerChangedMessage(_ message: String) {
-        guard let token = captureFirstMatch(pattern: "next timer changed:\\s*([^\n]+)", in: message) else { return }
-        let trimmed = token.trimmingCharacters(in: CharacterSet(charactersIn: " <>"))
-        if trimmed.isEmpty { return }
-
-        logDebug("Next timer changed token: \(trimmed)")
-
-        if trimmed.lowercased().contains("null") {
-            logDebug("Next timer null marker received; retaining current identifier")
-            return
-        }
-
-        setLogIdentifier(trimmed)
-    }
-
-    private func handleTimerStartedMessage(_ message: String) {
-        guard let identifier = captureFirstMatch(pattern: "started timer:\\s*([A-Fa-f0-9\\-]+)", in: message) else { return }
-        logDebug("Timer started for ID: \(identifier)")
-        setLogIdentifier(identifier)
-    }
-
-    private func handleTimerStoppedMessage(_ message: String) {
-        guard logIdentifier != nil else {
-            logDebug("Timer stopped event received without active identifier; ignoring")
-            return
-        }
-
-        logDebug("Timer stopped event received; clearing external timer state")
-        clearLogState(triggerSmoothClose: true)
-    }
-
-    private func applyLogDrivenUpdate(remaining: TimeInterval, isPaused: Bool, nameOverride: String? = nil, durationOverride: TimeInterval? = nil) {
-        guard Defaults[.mirrorSystemTimer] else { return }
-        guard !TimerManager.shared.hasManualTimerRunning else { return }
-        guard logIdentifier != nil else { return }
-
-        if let nameOverride, !nameOverride.isEmpty {
-            logPreferredName = nameOverride
-            logDebug("Applying name override: \(nameOverride)")
-        }
-
-        if let durationOverride {
-            if let existing = logPreferredDuration {
-                logPreferredDuration = max(existing, durationOverride)
-            } else {
-                logPreferredDuration = durationOverride
-            }
-            logDebug("Applying duration override: \(durationOverride)")
-        }
-
-        let previousRemaining = latestRemaining
-        var resolvedPaused = isPaused
-
-        if resolvedPaused {
-            if let previous = previousRemaining, remaining < previous - 0.75 {
-                logDebug("Remaining dropped from \(previous) to \(remaining) despite paused state; treating as running")
-                resolvedPaused = false
-            } else if metadata?.state == .running {
-                logDebug("Metadata reports running; overriding paused state from log")
-                resolvedPaused = false
-            }
-        }
-
-        latestPaused = resolvedPaused
-        latestRemaining = remaining
-        logDebug("Log-driven update (remaining: \(remaining), paused: \(resolvedPaused), rawPaused: \(isPaused))")
-
-        if let duration = logPreferredDuration, (initialTotalDuration ?? 0) < duration {
-            initialTotalDuration = duration
-        }
-
-        if remaining > (initialTotalDuration ?? 0) {
-            initialTotalDuration = remaining
-        }
-
-        applyTimerUpdate(remaining: remaining, paused: resolvedPaused)
-    }
-
-    private func setLogIdentifier(_ identifier: String) {
-        let cleaned = identifier
-            .trimmingCharacters(in: CharacterSet(charactersIn: " <>"))
-            .uppercased()
-        guard !cleaned.isEmpty else { return }
-
-        if logIdentifier != cleaned {
-            logInfo("Tracking system timer ID: \(cleaned)")
-            logIdentifier = cleaned
-            logDidCompleteActiveTimer = false
-            initialTotalDuration = nil
-            latestRemaining = nil
-            logPreferredDuration = nil
-            logPreferredName = nil
-        }
-    }
-
-    private func clearLogState(triggerSmoothClose: Bool) {
-        logInfo("Clearing log-derived timer state (smooth close: \(triggerSmoothClose))")
-        let didComplete = logDidCompleteActiveTimer
-
-        logIdentifier = nil
-        logPreferredName = nil
-        logPreferredDuration = nil
-        initialTotalDuration = nil
+    private func endExternalMirror(completed: Bool) {
         latestRemaining = nil
         latestPaused = false
         latestUpdateTimestamp = nil
-        logDidCompleteActiveTimer = false
+        pendingMainUpdate = nil
 
-        guard triggerSmoothClose else { return }
+        DispatchQueue.main.async { [weak self] in
+            let manager = TimerManager.shared
+            guard manager.activeSource == .external else { return }
 
-        DispatchQueue.main.async {
-            guard TimerManager.shared.isExternalTimerActive else { return }
-            if didComplete {
-                self.logDebug("Timer finished; scheduling delayed cleanup")
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) {
-                    if TimerManager.shared.isExternalTimerActive {
-                        self.logDebug("Delayed cleanup firing; ending external timer")
-                        TimerManager.shared.endExternalTimer(triggerSmoothClose: false)
-                    }
-                }
-            } else {
-                self.logDebug("Ending external timer immediately")
-                TimerManager.shared.endExternalTimer(triggerSmoothClose: true)
+            if completed, manager.isExternalTimerActive, !manager.isFinished {
+                manager.completeExternalTimer()
+            }
+
+            guard manager.isFinished, let completedSessionID = manager.completedSessionID else {
+                self?.logDebug("Ending external timer immediately")
+                manager.endExternalTimer(triggerSmoothClose: true)
+                return
+            }
+
+            // Let the finished state show briefly before closing.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.2) {
+                guard manager.activeSource == .external,
+                      manager.activeSessionID == completedSessionID else { return }
+                manager.endExternalTimer(triggerSmoothClose: false)
             }
         }
     }
 
-    private func captureFirstMatch(pattern: String, in text: String, options: NSRegularExpression.Options = []) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else { return nil }
-        let range = NSRange(text.startIndex..<text.endIndex, in: text)
-        guard let match = regex.firstMatch(in: text, options: [], range: range),
-              match.numberOfRanges >= 2,
-              let swiftRange = Range(match.range(at: 1), in: text) else {
-            return nil
+    /// Our timer left the daemon's schedule without a logged state change.
+    /// Checks once, shortly after, instead of polling.
+    private func scheduleMirrorVerification(eventTime: Date) {
+        verificationWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.verifyMirrorAfterUnschedule(eventTime: eventTime)
         }
-
-        return String(text[swiftRange])
+        verificationWorkItem = workItem
+        queue.asyncAfter(deadline: .now() + mirrorVerificationDelay, execute: workItem)
     }
 
-    private func parseLogTimerEntries(from message: String) -> [LogTimerEntry] {
-        guard let regex = try? NSRegularExpression(pattern: "<MT(?:Mutable)?Timer:[^>]+>", options: []) else {
-            return []
+    private func cancelMirrorVerification() {
+        verificationWorkItem?.cancel()
+        verificationWorkItem = nil
+    }
+
+    private func verifyMirrorAfterUnschedule(eventTime: Date) {
+        verificationWorkItem = nil
+        // A paused/stopped/fired state logged in the meantime already explained it.
+        guard mirror.isCountingDown else { return }
+
+        if clockShowsPausedTimer() {
+            logInfo("Clock timer unscheduled and Clock shows it paused; pausing mirror")
+            handleMirrorEffect(mirror.confirmPaused(at: eventTime), at: eventTime)
+        } else {
+            // Nothing scheduled means it is not running; ending beats a frozen mirror.
+            logInfo("Clock timer unscheduled without a state change; ending mirror")
+            let now = Date()
+            handleMirrorEffect(mirror.end(at: now), at: now)
         }
+    }
 
-        let range = NSRange(message.startIndex..<message.endIndex, in: message)
-        let matches = regex.matches(in: message, options: [], range: range)
-
-        var entries: [LogTimerEntry] = []
-
-        for match in matches {
-            guard let swiftRange = Range(match.range, in: message) else { continue }
-            let entryString = String(message[swiftRange])
-            guard let rawIdentifier = captureFirstMatch(pattern: "TimerID:\\s*([A-Fa-f0-9\\-]+)", in: entryString) else { continue }
-
-            let identifier = rawIdentifier.uppercased()
-            let state = captureFirstMatch(pattern: "state:([A-Za-z]+)", in: entryString)?.lowercased()
-            let title = captureFirstMatch(pattern: "Title:\\s*([^,]+)", in: entryString)
-            let durationString = captureFirstMatch(pattern: "duration:([0-9]+(?:\\.[0-9]+)?)", in: entryString)
-            let duration = durationString.flatMap(Double.init)
-
-            entries.append(LogTimerEntry(
-                identifier: identifier,
-                state: state,
-                title: title,
-                duration: duration
-            ))
+    private func clockShowsPausedTimer() -> Bool {
+        guard AXIsProcessTrusted(),
+              let clock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.clock").first else {
+            return false
         }
-
-        return entries
+        let application = AXUIElementCreateApplication(clock.processIdentifier)
+        AXUIElementSetMessagingTimeout(application, 1)
+        guard let toggle = findElement(identifier: "PauseResumeButton", in: application) else { return false }
+        let description: String? = copyAttribute(kAXDescriptionAttribute as CFString, from: toggle)
+        return description?.lowercased().contains("resume") == true
     }
 
     private func refreshMetadata() {
@@ -842,7 +765,9 @@ final class SystemTimerBridge {
             initialTotalDuration = metadata.duration
         }
 
-        if TimerManager.shared.isExternalTimerActive {
+        // Recent macOS keeps timers in Core Data, so this list can be stale; never let it
+        // overwrite a timer the log stream is tracking.
+        if !mirror.isTracking, TimerManager.shared.isExternalTimerActive {
             let remaining = latestRemaining ?? metadata.duration
             DispatchQueue.main.async {
                 self.logDebug("Syncing metadata update with TimerManager (remaining: \(remaining))")
@@ -1056,4 +981,124 @@ final class SystemTimerBridge {
         }
     }
 
+    // MARK: - Clock Timer Control
+
+    enum ClockTimerControl {
+        case pause
+        case resume
+        case cancel
+    }
+
+    /// Runs the AX press on the serial queue; completion fires on main so
+    /// callers can safely mutate UI state without blocking the main thread.
+    func controlClockTimer(_ action: ClockTimerControl, completion: @escaping (Bool) -> Void) {
+        guard Defaults[.mirrorSystemTimer] else {
+            logError("Clock timer control requested while mirroring disabled")
+            completion(false)
+            return
+        }
+        guard AXIsProcessTrusted() else {
+            logError("Accessibility permission required to control Clock timers")
+            completion(false)
+            return
+        }
+        guard let clock = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.clock").first else {
+            logError("Clock app not running; cannot control timer")
+            completion(false)
+            return
+        }
+
+        let application = AXUIElementCreateApplication(clock.processIdentifier)
+        queue.async { [weak self] in
+            guard let self else {
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+            let success = self.performClockControl(action, application: application, clock: clock)
+            DispatchQueue.main.async { completion(success) }
+        }
+    }
+
+    private func performClockControl(_ action: ClockTimerControl, application: AXUIElement, clock: NSRunningApplication) -> Bool {
+        AXUIElementSetMessagingTimeout(application, 2)
+
+        if let button = clockControlButton(for: action, in: application) {
+            return pressClockButton(button, action: action)
+        }
+
+        // Timer window may be closed or hidden; bring Clock forward and retry once.
+        DispatchQueue.main.async {
+            clock.activate(options: [.activateAllWindows])
+        }
+        Thread.sleep(forTimeInterval: 0.4)
+
+        guard let button = clockControlButton(for: action, in: application) else {
+            logError("Clock timer control button not found for \(action)")
+            return false
+        }
+        return pressClockButton(button, action: action)
+    }
+
+    private func clockControlButton(for action: ClockTimerControl, in application: AXUIElement) -> AXUIElement? {
+        switch action {
+        case .cancel:
+            return findElement(identifier: "CancelButton", in: application)
+        case .pause, .resume:
+            guard let toggle = findElement(identifier: "PauseResumeButton", in: application) else { return nil }
+            let description: String? = copyAttribute(kAXDescriptionAttribute as CFString, from: toggle)
+            let label = (description ?? "").lowercased()
+            switch action {
+            case .pause:
+                return label.contains("pause") ? toggle : nil
+            case .resume:
+                return label.contains("resume") ? toggle : nil
+            case .cancel:
+                return nil
+            }
+        }
+    }
+
+    private func pressClockButton(_ button: AXUIElement, action: ClockTimerControl) -> Bool {
+        let status = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        if status == .success {
+            logInfo("Clock timer control succeeded: \(action)")
+            syncExternalStateAfterControl(action)
+        } else {
+            logError("Clock timer control failed (\(status.rawValue)): \(action)")
+        }
+        return status == .success
+    }
+
+    // Reflect the control right away; the daemon's own state log confirms it moments later.
+    private func syncExternalStateAfterControl(_ action: ClockTimerControl) {
+        queue.async { [weak self] in
+            guard let self, let identifier = self.mirror.identifier else { return }
+            let state: ClockTimerMirror.TimerState
+            switch action {
+            case .pause: state = .paused
+            case .resume: state = .running
+            case .cancel: state = .stopped
+            }
+            let now = Date()
+            let record = ClockTimerMirror.TimerRecord(identifier: identifier, state: state)
+            self.handleMirrorEffect(self.mirror.apply(.updated(record), at: now), at: now)
+        }
+    }
+
+    private func findElement(identifier: String, in root: AXUIElement) -> AXUIElement? {
+        var stack: [AXUIElement] = [root]
+        var visited = 0
+        let maxNodes = 2_000
+        while let element = stack.popLast(), visited < maxNodes {
+            visited += 1
+            if let found: String = copyAttribute(kAXIdentifierAttribute as CFString, from: element),
+               found == identifier {
+                return element
+            }
+            if let children: [AXUIElement] = copyAttribute(kAXChildrenAttribute as CFString, from: element) {
+                stack.append(contentsOf: children)
+            }
+        }
+        return nil
+    }
 }
