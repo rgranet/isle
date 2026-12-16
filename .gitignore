@@ -145,6 +145,7 @@ PrivateWorks
 *.py
 *.sh
 !/scripts/*.sh
+!/scripts/*.py
 comparison_report.json
 *.txt
 ANIMATION_DEBUG_GUIDE.md
