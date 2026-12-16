@@ -345,7 +345,7 @@ struct DynamicIslandHeader: View {
                         }
                     }
 
-                    if Defaults[.settingsIconInNotch] {
+                    if showsSettingsIcon {
                         Button(action: {
                             SettingsWindowController.shared.showWindow()
                         }) {
@@ -477,8 +477,14 @@ struct DynamicIslandHeader: View {
 }
 
 private extension DynamicIslandHeader {
+    /// The floating dock carries its own settings button, so the header only
+    /// shows one when the dock is not drawn.
+    var showsSettingsIcon: Bool {
+        Defaults[.settingsIconInNotch] && (!enableNotchDock || enableMinimalisticUI)
+    }
+
     var shouldSuppressStatusIndicators: Bool {
-        Defaults[.settingsIconInNotch]
+        showsSettingsIcon
             && Defaults[.enableClipboardManager]
             && Defaults[.showClipboardIcon]
             && Defaults[.showColorPickerIcon]

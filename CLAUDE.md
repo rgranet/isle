@@ -96,6 +96,8 @@ git merge upstream/atoll
 - Never take: update channels, `AtollUpdaterDelegate`, `CustomUpdaterViews/`, the
   Extensions settings tab and its Marketplace link, `AppIconDev`, the
   `disable-library-validation` entitlement (only needed for unsigned builds).
+- Keep ⇧⌘C for the clipboard history. Atoll moved it to ⇧⌘V with a one-time migration
+  (`migrateClipboardShortcutToV`), which Isle removed.
 - After merging, rebrand "Atoll" in user-facing strings (keep `AtollExtensionKit`
   and the `atoll.*` RPC names) and `com.ebullioscopic.atoll*` Keychain services.
 - Then look for features both sides now have: git does not report those.
