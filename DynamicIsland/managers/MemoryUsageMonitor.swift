@@ -67,6 +67,12 @@ final class MemoryUsageMonitor {
     }
 
     private func restartIfNeeded(currentUsage: UInt64) {
+        // A modal alert behind the lock screen can't be seen or answered, and its
+        // modal loop stalls the lock screen widgets and HUDs until unlock (#791).
+        guard !Self.isScreenLocked else {
+            Logger.log("[MemoryMonitor] Usage \(formatMegabytes(currentUsage)) MB exceeds threshold; deferring prompt until unlock", category: .warning)
+            return
+        }
         let now = Date()
         guard now.timeIntervalSince(lastRestartAttempt) >= restartCooldown else {
             Logger.log("[MemoryMonitor] Usage \(formatMegabytes(currentUsage)) MB exceeds threshold but cooldown active", category: .warning)
@@ -80,10 +86,10 @@ final class MemoryUsageMonitor {
     private func presentRestartAlert(currentUsage: UInt64) {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "Isle memory usage is high"
-        alert.informativeText = "The app is currently using \(formatMegabytes(currentUsage)) MB, which exceeds the safe limit of \(formatMegabytes(thresholdBytes)) MB. Restart now to free memory?"
-        alert.addButton(withTitle: "Restart Now")
-        alert.addButton(withTitle: "Later")
+        alert.messageText = String(localized: "Isle memory usage is high")
+        alert.informativeText = String(localized: "The app is currently using \(formatMegabytes(currentUsage)) MB, which exceeds the safe limit of \(formatMegabytes(thresholdBytes)) MB. Restart now to free memory?")
+        alert.addButton(withTitle: String(localized: "Restart Now"))
+        alert.addButton(withTitle: String(localized: "Later"))
 
         let response = alert.runModal()
         if response == .alertFirstButtonReturn {
@@ -91,6 +97,11 @@ final class MemoryUsageMonitor {
         } else {
             Logger.log("[MemoryMonitor] Restart postponed by user", category: .warning)
         }
+    }
+
+    private static var isScreenLocked: Bool {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
+        return session["CGSSessionScreenIsLocked"] as? Bool ?? false
     }
 
     private func relaunchApplication() {
@@ -110,9 +121,6 @@ final class MemoryUsageMonitor {
         }
     }
 
-    /// The memory Activity Monitor reports. Resident size also counts pages the
-    /// allocator has already given back and clean file-backed pages, which read as
-    /// 1.3 GB for an app really using under 200 MB and kept raising this alert.
     static func currentMemoryFootprint() -> UInt64? {
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
@@ -125,6 +133,8 @@ final class MemoryUsageMonitor {
             Logger.log("[MemoryMonitor] task_info failed with code \(result)", category: .error)
             return nil
         }
+        // Clean, shared file-backed pages inflate RSS but do not belong to
+        // the app's physical footprint and cannot be freed by a restart.
         return UInt64(info.phys_footprint)
     }
 

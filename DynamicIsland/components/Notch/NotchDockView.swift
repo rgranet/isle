@@ -45,7 +45,9 @@ struct NotchDockView: View {
     @Default(.enableMessagingApps) private var enableMessagingApps
     @Default(.enableTimerFeature) private var enableTimerFeature
     @Default(.enableStatsFeature) private var enableStatsFeature
+    @Default(.enableLLMUsageFeature) private var enableLLMUsageFeature
     @Default(.enableNotes) private var enableNotes
+    @Default(.clipboardProvider) private var clipboardProvider
     @Default(.enableTerminalFeature) private var enableTerminalFeature
     @Default(.dynamicShelf) private var dynamicShelf
     @Default(.showStandardMediaControls) private var showStandardMediaControls

@@ -105,8 +105,7 @@ final class AppleMusicAirPlayManager: ObservableObject {
     }
 
     /// Parses the AppleScript device list. Music returns an empty list when it has
-    /// no AirPlay devices (or the query fails, as on macOS 27), so the count can be
-    /// zero and `1...0` would trap.
+    /// no AirPlay devices (or the query fails), so the count can be zero.
     nonisolated static func parseDevices(from result: NSAppleEventDescriptor) -> [AirPlayDevice] {
         let count = result.numberOfItems
         guard count > 0 else { return [] }

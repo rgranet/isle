@@ -17,8 +17,6 @@ import SwiftUI
 struct CodingAgentsOnboardingView: View {
     @Default(.enableCodingAgents) private var enableCodingAgents
 
-    let onContinue: () -> Void
-
     var body: some View {
         VStack(spacing: 20) {
             Spacer()
@@ -83,26 +81,6 @@ struct CodingAgentsOnboardingView: View {
             .padding(.horizontal, 24)
 
             Spacer()
-
-            Button {
-                onContinue()
-            } label: {
-                Text("Continue")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 4)
-            }
-            .controlSize(.large)
-            .buttonStyle(.borderedProminent)
-            .padding(.horizontal, 40)
-
-            Button("Set up later") {
-                enableCodingAgents = false
-                onContinue()
-            }
-            .font(.caption)
-            .foregroundStyle(.secondary)
-            .buttonStyle(.plain)
-            .padding(.bottom, 12)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.vertical, 24)

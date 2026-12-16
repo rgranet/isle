@@ -80,6 +80,19 @@ private struct LoopingVideoIcon: NSViewRepresentable {
     }
 }
 
+struct AirPodsListeningModeSymbol: View {
+    let mode: AirPodsListeningMode
+    var size: CGFloat = 15
+
+    var body: some View {
+        Image(systemName: mode.sfSymbol)
+            .font(.system(size: size, weight: .medium))
+            .symbolRenderingMode(.hierarchical)
+            .contentTransition(.symbolEffect)
+            .frame(width: size + 2, height: size + 2)
+    }
+}
+
 struct InlineHUD: View {
     @EnvironmentObject var vm: DynamicIslandViewModel
     @Binding var type: SneakContentType
@@ -103,10 +116,24 @@ struct InlineHUD: View {
     @ObservedObject var bluetoothManager = BluetoothAudioManager.shared
     
     @State private var displayName: String = ""
+
+    static func airPodsListeningModeWidth(
+        closedNotchWidth: CGFloat,
+        gestureProgress: CGFloat,
+        minimalistic: Bool
+    ) -> CGFloat {
+        let leadingWidth: CGFloat = minimalistic ? 36 : 44
+        let trailingWidth: CGFloat = minimalistic ? 136 : 180
+        let centerWidth = max(closedNotchWidth - 20, 0)
+        return leadingWidth + gestureProgress / 2 + centerWidth + trailingWidth + gestureProgress / 2
+    }
     
     var body: some View {
         let useCircularIndicator = useCircularBluetoothBatteryIndicator
-        let hasBatteryLevel = value > 0
+        let listeningModeEvent = bluetoothManager.activeListeningModeEvent
+        let listeningMode = listeningModeEvent?.mode ?? (type == .bluetoothAudio && value < 0 ? AirPodsListeningMode.fromHUDSymbol(icon) : nil)
+        let isListeningModeEvent = type == .bluetoothAudio && listeningMode != nil
+        let hasBatteryLevel = value > 0 && !isListeningModeEvent
         let capsLockAccentColor = capsLockTintMode.color
 
         // Widths stay constant whether hovered or not so HUD text/icons do
@@ -115,6 +142,9 @@ struct InlineHUD: View {
         // minimalistic open notch (420pt) on wider hardware notches.
         let baseInfoWidth: CGFloat = {
             if type == .bluetoothAudio {
+                if isListeningModeEvent {
+                    return enableMinimalisticUI ? 36 : 44
+                }
                 if showBluetoothDeviceNameMarquee {
                     return enableMinimalisticUI ? 96 : 132
                 }
@@ -132,6 +162,9 @@ struct InlineHUD: View {
             let width = baseInfoWidth + gestureProgress / 2
             let minimum: CGFloat = {
                 if type == .bluetoothAudio {
+                    if isListeningModeEvent {
+                        return enableMinimalisticUI ? 32 : 38
+                    }
                     if showBluetoothDeviceNameMarquee {
                         return enableMinimalisticUI ? 84 : 112
                     }
@@ -150,6 +183,9 @@ struct InlineHUD: View {
         let baseTrailingWidth: CGFloat = {
             if type == .bluetoothAudio {
                 if !hasBatteryLevel {
+                    if isListeningModeEvent {
+                        return enableMinimalisticUI ? 136 : 180
+                    }
                     return showBluetoothDeviceNameMarquee ? (enableMinimalisticUI ? 88 : 110) : (enableMinimalisticUI ? 66 : 80)
                 }
 
@@ -175,6 +211,9 @@ struct InlineHUD: View {
             let minimum: CGFloat = {
                 if type == .bluetoothAudio {
                     if !hasBatteryLevel {
+                        if isListeningModeEvent {
+                            return enableMinimalisticUI ? 128 : 172
+                        }
                         return showBluetoothDeviceNameMarquee ? (enableMinimalisticUI ? 80 : 102) : (enableMinimalisticUI ? 56 : 80)
                     }
 
@@ -200,8 +239,8 @@ struct InlineHUD: View {
                     switch (type) {
                         case .volume:
                             if icon.isEmpty {
-                                // Show headphone icon if Bluetooth audio is connected, otherwise speaker
-                                let baseIcon = bluetoothManager.isBluetoothAudioConnected ? "headphones" : SpeakerSymbol(value)
+                                // Headphones only when audio is routed to a Bluetooth device, not merely when one is connected
+                                let baseIcon = SystemVolumeController.shared.isDefaultOutputBluetooth ? "headphones" : SpeakerSymbol(value)
                                 Image(systemName: baseIcon)
                                     .contentTransition(.interpolate)
                                     .symbolVariant(value > 0 ? .none : .slash)
@@ -233,9 +272,13 @@ struct InlineHUD: View {
                                 .contentTransition(.interpolate)
                                 .frame(width: 20, height: 15, alignment: .center)
                         case .bluetoothAudio:
-                            if useBluetoothHUD3DIcon,
+                            if let listeningMode {
+                                AirPodsListeningModeSymbol(mode: listeningMode)
+                                    .contentTransition(.interpolate)
+                                    .frame(width: 20, height: 15, alignment: .center)
+                            } else if useBluetoothHUD3DIcon,
                                let deviceType = bluetoothManager.lastConnectedDevice?.deviceType,
-                               let url = Bundle.main.url(forResource: deviceType.inlineHUDAnimationBaseName, withExtension: "mov") {
+                               let url = deviceType.inlineHUDAnimationURL {
                                 LoopingVideoIcon(url: url, size: CGSize(width: 20, height: 20))
                                     .frame(width: 20, height: 20, alignment: .center)
                             } else {
@@ -259,7 +302,9 @@ struct InlineHUD: View {
                 
                 // Use marquee text for device names to handle long names
                 if type == .bluetoothAudio {
-                    if showBluetoothDeviceNameMarquee {
+                    if isListeningModeEvent {
+                        EmptyView()
+                    } else if showBluetoothDeviceNameMarquee {
                         MarqueeText(
                             $displayName,
                             font: .system(size: 13, weight: .medium),
@@ -315,7 +360,29 @@ struct InlineHUD: View {
                             .contentTransition(.interpolate)
                     }
                 } else if (type == .bluetoothAudio) {
-                    if hasBatteryLevel {
+                    if let listeningMode {
+                        let listeningModeTextWidth: CGFloat = enableMinimalisticUI ? 96 : 124
+
+                        // Render every mode label with a trailing-aligned Text.
+                        // The previous MarqueeText path is `.leading`-aligned
+                        // internally, so the longer modes (Noise Cancellation /
+                        // Adaptive Audio / Conversation Awareness) hugged the notch
+                        // edge and were clipped behind it — only the short,
+                        // trailing-aligned modes (Transparency / Off) stayed
+                        // visible. A scaling Text keeps every mode on screen.
+                        Text(listeningMode.displayName)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .truncationMode(.tail)
+                            .allowsTightening(true)
+                            .frame(
+                                width: min(max(trailingWidth - 44, 64), listeningModeTextWidth),
+                                alignment: .trailing
+                            )
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                    } else if hasBatteryLevel {
                         let indicatorSpacing: CGFloat = {
                             if useCircularIndicator {
                                 return showBluetoothBatteryPercentageText ? 8 : 2
@@ -479,14 +546,8 @@ struct InlineHUD: View {
     }
     
     func BrightnessSymbol(_ value: CGFloat) -> String {
-        switch(value) {
-            case 0...0.6:
-                return "sun.min"
-            case 0.6...1:
-                return "sun.max"
-            default:
-                return "sun.min"
-        }
+        // Upscaled brightness reports more than 1 and is brighter still.
+        value > 0.6 ? "sun.max" : "sun.min"
     }
 
     func BacklightSymbol(_ value: CGFloat) -> String {

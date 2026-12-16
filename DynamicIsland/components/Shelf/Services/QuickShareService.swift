@@ -190,8 +190,8 @@ class QuickShareService: ObservableObject {
         panel.allowsMultipleSelection = true
         panel.canChooseDirectories = true
         panel.canChooseFiles = true
-        panel.title = "Select Files for \(provider.id)"
-        panel.message = "Choose files to share via \(provider.id)"
+        panel.title = String(localized: "Select Files for \(provider.id)")
+        panel.message = String(localized: "Choose files to share via \(provider.id)")
 
         let completion: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             defer {
@@ -305,14 +305,8 @@ private class SharingServiceDelegate: NSObject {}
     }
 
     private func resolveShelfItemBookmark(for fileURL: URL) async -> URL? {
-        let items = await ShelfStateViewModel.shared.items
-
-        for itm in items {
-            if let resolved = await ShelfStateViewModel.shared.resolveAndUpdateBookmark(for: itm) {
-                if resolved.standardizedFileURL.path == fileURL.standardizedFileURL.path {
-                    return resolved
-                }
-            }
+        if let item = await ShelfStateViewModel.shared.findItem(by: fileURL) {
+            return await ShelfStateViewModel.shared.resolveAndUpdateBookmarkAsync(for: item)
         }
         print("❌ Failed to resolve bookmark for shelf item")
         return nil

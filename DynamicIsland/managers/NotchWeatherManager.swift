@@ -86,7 +86,20 @@ final class NotchWeatherManager: ObservableObject {
             }
             .store(in: &cancellables)
 
-        self.locationProvider.prepareAuthorization()
+        Publishers.Merge3(
+            Defaults.publisher(.lockScreenWeatherUsesCustomLocation, options: []).map { _ in () },
+            Defaults.publisher(.lockScreenWeatherCustomLatitude, options: []).map { _ in () },
+            Defaults.publisher(.lockScreenWeatherCustomLongitude, options: []).map { _ in () }
+        )
+        .debounce(for: .milliseconds(300), scheduler: DispatchQueue.main)
+        .sink { [weak self] in
+            self?.refreshNow()
+        }
+        .store(in: &cancellables)
+
+        if LockScreenWeatherManager.customLocation == nil {
+            self.locationProvider.prepareAuthorization()
+        }
     }
 
     // MARK: Public API
@@ -112,7 +125,16 @@ final class NotchWeatherManager: ObservableObject {
     private func performFetch() async {
         state = .loading
 
-        guard let location = await locationProvider.currentLocation() else {
+        // A city set in Settings → Lock Screen applies to both weather surfaces.
+        let custom = LockScreenWeatherManager.customLocation
+        let resolvedLocation: CLLocation?
+        if let custom {
+            resolvedLocation = CLLocation(latitude: custom.latitude, longitude: custom.longitude)
+        } else {
+            resolvedLocation = await locationProvider.currentLocation()
+        }
+
+        guard let location = resolvedLocation else {
             let auth = locationProvider.authorizationStatus
             if auth == .denied || auth == .restricted {
                 state = .locationDenied
@@ -129,7 +151,7 @@ final class NotchWeatherManager: ObservableObject {
             // local dev build) or the service errors.
             if Defaults[.lockScreenWeatherProviderSource] == .appleWeatherKit,
                await applyAppleWeatherKit(location: location) {
-                await updatePlaceName(for: location)
+                await updatePlaceName(for: location, customName: custom?.name)
                 lastRefresh = .now
                 state = .ready
                 return
@@ -137,7 +159,7 @@ final class NotchWeatherManager: ObservableObject {
 
             let payload = try await fetchOpenMeteo(location: location)
             applyPayload(payload)
-            await updatePlaceName(for: location)
+            await updatePlaceName(for: location, customName: custom?.name)
             lastRefresh = .now
             state = .ready
         } catch is CancellationError {
@@ -260,7 +282,11 @@ final class NotchWeatherManager: ObservableObject {
         daily = dailyOut
     }
 
-    private func updatePlaceName(for location: CLLocation) async {
+    private func updatePlaceName(for location: CLLocation, customName: String?) async {
+        if let customName, !customName.isEmpty {
+            placeName = customName
+            return
+        }
         do {
             let placemarks = try await geocoder.reverseGeocodeLocation(location)
             placeName = placemarks.first?.locality
