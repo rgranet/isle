@@ -58,6 +58,10 @@ class DynamicIslandWindow: NSPanel {
         level = .mainMenu + 3
         hasShadow = false
 
+        // The notch is black whatever the system appearance. Without this, light
+        // mode resolves `.primary` / `.secondary` to dark text on that black.
+        appearance = NSAppearance(named: .darkAqua)
+
         ScreenCaptureVisibilityManager.shared.register(self, scope: .entireInterface)
     }
     
