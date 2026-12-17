@@ -44,17 +44,35 @@ class SpotifyController: MediaControllerProtocol {
     private var sessionChangeCancellable: AnyCancellable?
 
     // Constant for time between command and update
-    private let commandUpdateDelay: Duration = .milliseconds(25)
+    private let commandUpdateDelay: Duration
+    private let commandExecutor: (String) async -> Void
+    private let playbackInfoFetcher: () async throws -> NSAppleEventDescriptor?
 
     private var lastArtworkURL: String?
     private var artworkFetchTask: Task<Void, Never>?
+    private var lastPublishedTrackURI: String?
+    private var artworkRecheckTask: Task<Void, Never>?
     private var canvasFetchTask: Task<Void, Never>?
     private var currentCanvasTrackURI: String?
     private var lastCanvasRequestTrackURI: String?
     private var lastCanvasRequestDate: Date = .distantPast
     private let canvasResolver = SpotifyCanvasResolver()
+    private let trackMetadataResolver = SpotifyTrackMetadataResolver()
+    private var artistMetadataFetchTask: Task<Void, Never>?
+    private var currentArtistTrackURI: String?
 
-    init() {
+    init(
+        commandUpdateDelay: Duration = .milliseconds(25),
+        startsObservers: Bool = true,
+        commandExecutor: ((String) async -> Void)? = nil,
+        playbackInfoFetcher: (() async throws -> NSAppleEventDescriptor?)? = nil
+    ) {
+        self.commandUpdateDelay = commandUpdateDelay
+        self.commandExecutor = commandExecutor ?? Self.executeSpotifyCommand
+        self.playbackInfoFetcher = playbackInfoFetcher ?? Self.fetchSpotifyPlaybackInfo
+
+        guard startsObservers else { return }
+
         setupPlaybackStateChangeObserver()
         setupSessionChangeObserver()
         Task {
@@ -81,12 +99,17 @@ class SpotifyController: MediaControllerProtocol {
             .sink { [weak self] _ in
                 self?.lastCanvasRequestTrackURI = nil
                 self?.lastCanvasRequestDate = .distantPast
-                if let self {
+                self?.artistMetadataFetchTask?.cancel()
+                self?.artistMetadataFetchTask = nil
+                self?.currentArtistTrackURI = nil
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
                     var updatedState = self.playbackState
                     updatedState.liveArtworkURL = nil
                     self.playbackState = updatedState
                 }
                 Task {
+                    await self?.trackMetadataResolver.clearCache()
                     await self?.updatePlaybackInfo()
                 }
             }
@@ -95,7 +118,9 @@ class SpotifyController: MediaControllerProtocol {
     deinit {
         notificationTask?.cancel()
         artworkFetchTask?.cancel()
+        artworkRecheckTask?.cancel()
         canvasFetchTask?.cancel()
+        artistMetadataFetchTask?.cancel()
         sessionChangeCancellable?.cancel()
     }
 
@@ -103,7 +128,7 @@ class SpotifyController: MediaControllerProtocol {
     func play() async { await executeCommand("play") }
     func pause() async { await executeCommand("pause") }
     func togglePlay() async { await executeCommand("playpause") }
-    func nextTrack() async { await executeCommand("next track") }
+    func nextTrack() async { await executeAndRefresh("next track") }
 
     func previousTrack() async {
         await executeAndRefresh("previous track")
@@ -122,7 +147,31 @@ class SpotifyController: MediaControllerProtocol {
     }
 
     func isActive() -> Bool {
-        NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == playbackState.bundleIdentifier }
+        RunningApplicationsCache.shared.isRunning(playbackState.bundleIdentifier)
+    }
+
+    // MARK: - Favouriting
+
+    @MainActor
+    var canEverFavorite: Bool { true }
+
+    @MainActor
+    var supportsFavoriting: Bool { SpotifyFavoriting.isAvailable }
+
+    func isCurrentTrackFavorited() async -> Bool? {
+        await SpotifyFavoriting.isFavorited(
+            contentIdentifier: playbackState.contentIdentifier,
+            contentURL: playbackState.contentURL
+        )
+    }
+
+    @discardableResult
+    func setCurrentTrackFavorited(_ favorited: Bool) async -> Bool {
+        await SpotifyFavoriting.setFavorited(
+            favorited,
+            contentIdentifier: playbackState.contentIdentifier,
+            contentURL: playbackState.contentURL
+        )
     }
 
     func updatePlaybackInfo() async {
@@ -141,12 +190,14 @@ class SpotifyController: MediaControllerProtocol {
         let trackIdentifier = descriptor.atIndex(10)?.stringValue ?? ""
         let spotifyURLString = descriptor.atIndex(11)?.stringValue ?? ""
         let trackURI = Self.canonicalTrackURI(from: trackIdentifier, spotifyURLString: spotifyURLString)
+        let cachedArtistResult = await trackMetadataResolver.cachedArtistResult(for: trackURI)
+        let displayArtist = cachedArtistResult?.displayName ?? currentTrackArtist
 
         var state = PlaybackState(
             bundleIdentifier: Self.bundleIdentifier,
             isPlaying: isPlaying,
             title: currentTrack,
-            artist: currentTrackArtist,
+            artist: displayArtist,
             album: currentTrackAlbum,
             currentTime: currentTime,
             duration: duration,
@@ -162,32 +213,67 @@ class SpotifyController: MediaControllerProtocol {
             ? nil
             : spotifyURLString.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        if artworkURL == lastArtworkURL, let existingArtwork = self.playbackState.artwork {
-            state.artwork = existingArtwork
-        }
-
         let isSameCanvasTrack = trackURI == currentCanvasTrackURI
 
-        if isSameCanvasTrack {
-            state.liveArtworkURL = playbackState.liveArtworkURL
-        } else {
-            state.liveArtworkURL = nil
+        if !isSameCanvasTrack {
             currentCanvasTrackURI = trackURI.isEmpty ? nil : trackURI
             canvasFetchTask?.cancel()
             canvasFetchTask = nil
         }
 
-        playbackState = state
+        let isSameArtistTrack = trackURI == currentArtistTrackURI
+
+        if !isSameArtistTrack {
+            currentArtistTrackURI = trackURI.isEmpty ? nil : trackURI
+            artistMetadataFetchTask?.cancel()
+            artistMetadataFetchTask = nil
+        }
+
+        // Merge the artwork and live-artwork-URL carryover against the freshest
+        // baseline on the main actor, immediately before publishing — reading
+        // self.playbackState earlier and publishing later left a window where a
+        // concurrent update (e.g. the artwork fetch task below) could be
+        // overwritten by this older snapshot.
+        let baseState = state
+        let resolvedState: PlaybackState = await MainActor.run { [weak self, baseState] in
+            guard let self else { return baseState }
+            var merged = baseState
+            if artworkURL == self.lastArtworkURL, let existingArtwork = self.playbackState.artwork {
+                merged.artwork = existingArtwork
+            }
+            merged.liveArtworkURL = isSameCanvasTrack ? self.playbackState.liveArtworkURL : nil
+            self.playbackState = merged
+            return merged
+        }
+
+        // Spotify posts its change notification as soon as the item changes, but the
+        // artwork URL it reports can still be the previous item's (seen when an ad starts),
+        // and no further notification follows. Read once more shortly after a track change
+        // that kept the old artwork URL, so the poster catches up without a hover.
+        let trackChanged = trackURI != lastPublishedTrackURI
+        lastPublishedTrackURI = trackURI
+        artworkRecheckTask?.cancel()
+        artworkRecheckTask = nil
+        if trackChanged, !artworkURL.isEmpty, artworkURL == lastArtworkURL {
+            artworkRecheckTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard !Task.isCancelled else { return }
+                await self?.updatePlaybackInfo()
+            }
+        }
 
         if !trackURI.isEmpty {
+            if cachedArtistResult == nil {
+                scheduleArtistMetadataFetchIfNeeded(for: trackURI)
+            }
             scheduleCanvasFetchIfNeeded(for: trackURI)
         }
 
         if !artworkURL.isEmpty, let url = URL(string: artworkURL) {
-            guard artworkURL != lastArtworkURL || state.artwork == nil else { return }
+            guard artworkURL != lastArtworkURL || resolvedState.artwork == nil else { return }
             artworkFetchTask?.cancel()
 
-            let currentState = state
+            let currentState = resolvedState
             let expectedTrackURI = trackURI
 
             artworkFetchTask = Task {
@@ -202,6 +288,7 @@ class SpotifyController: MediaControllerProtocol {
                         }
                         var updatedState = currentState
                         updatedState.artwork = data
+                        updatedState.artist = self.playbackState.artist
                         updatedState.liveArtworkURL = self.playbackState.liveArtworkURL
                         self.playbackState = updatedState
                         self.lastArtworkURL = artworkURL
@@ -212,6 +299,33 @@ class SpotifyController: MediaControllerProtocol {
                         self?.artworkFetchTask = nil
                     }
                 }
+            }
+        }
+    }
+
+    private func scheduleArtistMetadataFetchIfNeeded(for trackURI: String) {
+        guard !trackURI.isEmpty else { return }
+        guard artistMetadataFetchTask == nil else { return }
+
+        artistMetadataFetchTask = Task { [weak self] in
+            guard let self else { return }
+
+            let displayName = await self.trackMetadataResolver.artistDisplayName(for: trackURI)
+            guard !Task.isCancelled else { return }
+
+            await MainActor.run {
+                guard self.currentArtistTrackURI == trackURI else {
+                    self.artistMetadataFetchTask = nil
+                    return
+                }
+
+                if let displayName, self.playbackState.artist != displayName {
+                    var updatedState = self.playbackState
+                    updatedState.artist = displayName
+                    self.playbackState = updatedState
+                }
+
+                self.artistMetadataFetchTask = nil
             }
         }
     }
@@ -250,6 +364,10 @@ class SpotifyController: MediaControllerProtocol {
         }
     }
     private func executeCommand(_ command: String) async {
+        await commandExecutor(command)
+    }
+
+    private static func executeSpotifyCommand(_ command: String) async {
         let script = "tell application \"Spotify\" to \(command)"
         try? await AppleScriptHelper.executeVoid(script)
     }
@@ -261,6 +379,10 @@ class SpotifyController: MediaControllerProtocol {
     }
 
     private func fetchPlaybackInfoAsync() async throws -> NSAppleEventDescriptor? {
+        try await playbackInfoFetcher()
+    }
+
+    private static func fetchSpotifyPlaybackInfo() async throws -> NSAppleEventDescriptor? {
         let script = """
         tell application "Spotify"
             set isRunning to true
@@ -322,6 +444,181 @@ class SpotifyController: MediaControllerProtocol {
             CharacterSet.alphanumerics.contains(scalar)
         }
     }
+}
+
+private actor SpotifyTrackMetadataResolver {
+    private struct CacheEntry {
+        let displayName: String?
+        let expiresAt: Date
+    }
+
+    private struct TrackResponse: Decodable {
+        let artists: [Artist]
+    }
+
+    private struct Artist: Decodable {
+        let name: String
+    }
+
+    private var cache: [String: CacheEntry] = [:]
+
+    func clearCache() {
+        cache.removeAll()
+    }
+
+    func cachedArtistResult(for trackURI: String) -> SpotifyArtistCacheResult? {
+        guard !trackURI.isEmpty,
+              let entry = cache[trackURI],
+              entry.expiresAt > Date()
+        else {
+            return nil
+        }
+
+        return SpotifyArtistCacheResult(displayName: entry.displayName)
+    }
+
+    func artistDisplayName(for trackURI: String) async -> String? {
+        if let cached = cachedArtistResult(for: trackURI) {
+            return cached.displayName
+        }
+
+        let displayName = await fetchArtistDisplayName(for: trackURI, retryOnUnauthorized: true)
+        let cacheLifetime: TimeInterval = displayName == nil ? 300 : 3600
+        cache[trackURI] = CacheEntry(displayName: displayName, expiresAt: Date().addingTimeInterval(cacheLifetime))
+        return displayName
+    }
+
+    private func fetchArtistDisplayName(for trackURI: String, retryOnUnauthorized: Bool) async -> String? {
+        guard let trackID = Self.trackID(from: trackURI) else {
+            return nil
+        }
+
+        if let displayName = await fetchPublicEmbedArtistDisplayName(for: trackID) {
+            return displayName
+        }
+
+        guard let accessToken = await SpotifyAuthManager.shared.validAccessToken() else {
+            return nil
+        }
+
+        var components = URLComponents(string: "https://api.spotify.com/v1/tracks/\(trackID)")
+        components?.queryItems = [
+            URLQueryItem(name: "market", value: "from_token")
+        ]
+
+        guard let url = components?.url else {
+            return nil
+        }
+
+        var request = URLRequest(url: url)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse else {
+                return nil
+            }
+
+            if httpResponse.statusCode == 401, retryOnUnauthorized {
+                await SpotifyAuthManager.shared.invalidateAccessToken()
+                return await fetchArtistDisplayName(for: trackURI, retryOnUnauthorized: false)
+            }
+
+            guard (200..<300).contains(httpResponse.statusCode) else {
+                return nil
+            }
+
+            let track = try JSONDecoder().decode(TrackResponse.self, from: data)
+            let artistNames = track.artists
+                .map { $0.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+
+            guard !artistNames.isEmpty else {
+                return nil
+            }
+
+            return artistNames.joined(separator: ", ")
+        } catch {
+            return nil
+        }
+    }
+
+    private func fetchPublicEmbedArtistDisplayName(for trackID: String) async -> String? {
+        guard let url = URL(string: "https://open.spotify.com/embed/track/\(trackID)") else {
+            return nil
+        }
+
+        var request = URLRequest(url: url)
+        request.setValue(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Safari/537.36",
+            forHTTPHeaderField: "User-Agent"
+        )
+
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let httpResponse = response as? HTTPURLResponse,
+                  (200..<300).contains(httpResponse.statusCode),
+                  let html = String(data: data, encoding: .utf8)
+            else {
+                return nil
+            }
+
+            return Self.artistDisplayNameFromEmbedHTML(html)
+        } catch {
+            return nil
+        }
+    }
+
+    static func artistDisplayNameFromEmbedHTML(_ html: String) -> String? {
+        guard let scriptStart = html.range(of: #"<script id="__NEXT_DATA__""#),
+              let openingTagEnd = html[scriptStart.upperBound...].range(of: ">"),
+              let scriptEnd = html[openingTagEnd.upperBound...].range(of: "</script>")
+        else {
+            return nil
+        }
+
+        let jsonString = String(html[openingTagEnd.upperBound..<scriptEnd.lowerBound])
+        guard let data = jsonString.data(using: .utf8),
+              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let props = root["props"] as? [String: Any],
+              let pageProps = props["pageProps"] as? [String: Any],
+              let state = pageProps["state"] as? [String: Any],
+              let stateData = state["data"] as? [String: Any],
+              let entity = stateData["entity"] as? [String: Any],
+              let artists = entity["artists"] as? [[String: Any]]
+        else {
+            return nil
+        }
+
+        let artistNames = artists
+            .compactMap { $0["name"] as? String }
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        guard !artistNames.isEmpty else {
+            return nil
+        }
+
+        return artistNames.joined(separator: ", ")
+    }
+
+    private static func trackID(from trackURI: String) -> String? {
+        let components = trackURI.split(separator: ":")
+        guard components.count == 3,
+              components[0] == "spotify",
+              components[1] == "track"
+        else {
+            return nil
+        }
+
+        let identifier = String(components[2])
+        return identifier.isEmpty ? nil : identifier
+    }
+}
+
+private struct SpotifyArtistCacheResult: Sendable {
+    let displayName: String?
 }
 
 private actor SpotifyCanvasResolver {
@@ -563,5 +860,72 @@ private struct ProtobufReader {
             throw ReaderError.unexpectedEnd
         }
         index = endIndex
+    }
+}
+
+
+/// Saving the playing track to Spotify's Liked Songs.
+///
+/// Lives apart from ``SpotifyController`` because the Now Playing source needs
+/// it too: that controller fronts whatever app is playing, and when that app is
+/// Spotify this is the answer. Keeping it here rather than in `MusicManager` --
+/// where it used to live, spelled out inline -- is what lets both reach it.
+enum SpotifyFavoriting {
+    /// This goes through the Web API, so it needs the account the user has
+    /// already connected in settings. Without that there is nothing to
+    /// favourite into, and the control stays hidden.
+    @MainActor
+    static var isAvailable: Bool { SpotifyLibraryManager.shared.isAuthenticated }
+
+    static func isFavorited(contentIdentifier: String?, contentURL: String?) async -> Bool? {
+        guard await isAvailable,
+              let trackID = trackID(contentIdentifier: contentIdentifier, contentURL: contentURL)
+        else { return nil }
+        return await SpotifyLibraryManager.shared.isTrackSaved(trackID: trackID)
+    }
+
+    @discardableResult
+    static func setFavorited(
+        _ favorited: Bool,
+        contentIdentifier: String?,
+        contentURL: String?
+    ) async -> Bool {
+        guard await isAvailable,
+              let trackID = trackID(contentIdentifier: contentIdentifier, contentURL: contentURL)
+        else { return false }
+        return await SpotifyLibraryManager.shared.setTrackSaved(favorited, trackID: trackID)
+    }
+
+    static func trackID(contentIdentifier: String?, contentURL: String?) -> String? {
+        trackID(from: contentIdentifier) ?? trackID(from: contentURL)
+    }
+
+    /// Spotify hands out ids as `spotify:track:<id>` or as a share URL with
+    /// `/track/<id>` in its path.
+    private static func trackID(from rawValue: String?) -> String? {
+        guard let trimmed = rawValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else { return nil }
+
+        if trimmed.hasPrefix("spotify:track:") {
+            return validTrackID(String(trimmed.dropFirst("spotify:track:".count)))
+        }
+
+        if let url = URL(string: trimmed) {
+            let components = url.pathComponents.filter { $0 != "/" && !$0.isEmpty }
+            if let index = components.firstIndex(of: "track"), index + 1 < components.count {
+                return validTrackID(components[index + 1])
+            }
+        }
+
+        return nil
+    }
+
+    /// Spotify ids are 22 base62 characters. Anything else is a local file or a
+    /// podcast episode, neither of which can be saved to Liked Songs.
+    private static func validTrackID(_ candidate: String) -> String? {
+        guard candidate.count == 22,
+              candidate.unicodeScalars.allSatisfy({ CharacterSet.alphanumerics.contains($0) })
+        else { return nil }
+        return candidate
     }
 }

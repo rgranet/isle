@@ -78,10 +78,10 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .general, .appearance:                                          return .core
         case .media, .liveActivities, .lockScreen, .devices, .weather:       return .mediaAndDisplay
-        case .hudAndOSD, .battery, .stats:                                   return .system
+        case .hudAndOSD, .battery, .stats, .shortcuts:                       return .system
         case .timer, .calendar, .notes, .messagingApps:                      return .productivity
         case .clipboard, .screenAssistant, .colorPicker, .shelf,
-             .downloads, .shortcuts:                                         return .utilities
+             .downloads:                                                     return .utilities
         case .terminal, .codingAgents:                                       return .developer
         case .contributors, .about:                                          return .info
         }
@@ -145,37 +145,62 @@ private enum SettingsTab: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Icon tile colours, System Settings style: distinct hues within each
+    /// sidebar group so neighbouring rows never share a colour.
     var tint: Color {
         switch self {
-        case .general: return .blue
-        case .liveActivities: return .pink
+        case .general: return .gray
+        case .liveActivities: return .red
         case .appearance: return .purple
-        case .lockScreen: return .orange
-        case .weather: return Color(red: 0.30, green: 0.70, blue: 0.95)
-        case .media: return .green
-        case .devices: return Color(red: 0.1, green: 0.11, blue: 0.12)
-        case .timer: return .red
-        case .calendar: return .cyan
-        case .hudAndOSD: return .indigo
-        case .battery: return Color(red: 0.202, green: 0.783, blue: 0.348, opacity: 1.000)
-        case .stats: return .teal
-        case .clipboard: return .mint
-        case .screenAssistant: return .pink
-        case .colorPicker: return .accentColor
-        case .downloads: return .gray
+        case .lockScreen: return .indigo
+        case .media: return .pink
+        case .devices: return .blue
+        case .timer: return .orange
+        case .calendar: return .red
+        case .hudAndOSD: return .cyan
+        case .battery: return .green
+        case .stats: return .green
+        case .clipboard: return .teal
+        case .screenAssistant: return .purple
+        case .colorPicker: return .pink
+        case .downloads: return .blue
         case .shelf: return .brown
-        case .shortcuts: return .orange
-        case .notes: return Color(red: 0.979, green: 0.716, blue: 0.153, opacity: 1.000)
-        case .terminal: return Color(red: 0.2, green: 0.8, blue: 0.4)
+        case .shortcuts: return .gray
+        case .notes: return .yellow
+        case .terminal: return Color(nsColor: .darkGray)
+        case .weather: return Color(red: 0.30, green: 0.70, blue: 0.95)
         case .codingAgents: return Color(red: 0.85, green: 0.46, blue: 0.26)
         case .messagingApps: return Color(red: 0.15, green: 0.78, blue: 0.35)
         case .contributors: return Color(red: 0.93, green: 0.33, blue: 0.45)
-        case .about: return .secondary
+        case .about: return .gray
         }
+    }
+
+    /// Experimental panes, marked with the same Beta badge used inside the panes.
+    var isBeta: Bool {
+        self == .downloads
     }
 
     func highlightID(for title: String) -> String {
         "\(rawValue)-\(title)"
+    }
+}
+
+/// A pane's symbol on a tinted rounded square, as in System Settings.
+private struct SettingsTabIcon: View {
+    let tab: SettingsTab
+
+    var body: some View {
+        Image(systemName: tab.systemImage)
+            .font(.system(size: 12, weight: .medium))
+            .symbolRenderingMode(.monochrome)
+            .foregroundStyle(Color.white)
+            .frame(width: 22, height: 22)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(tab.tint.gradient)
+            )
+            .accessibilityHidden(true)
     }
 }
 
@@ -184,8 +209,349 @@ private struct SettingsSearchEntry: Identifiable {
     let title: String
     let keywords: [String]
     let highlightID: String?
+    /// Which segment of the Lock Screen tab owns this setting.
+    ///
+    /// The Lock Screen tab is split into General and Widgets, so opening a
+    /// search result there has to pick a segment before it can scroll. Keeping
+    /// that here rather than in a separate list means the one table you must
+    /// edit to make a setting searchable is also the one that routes it -- a
+    /// setting missing from here was never reachable from search to begin with.
+    let lockScreenSection: LockScreenSettingsSection?
+
+    init(
+        tab: SettingsTab,
+        title: String,
+        keywords: [String],
+        highlightID: String?,
+        lockScreenSection: LockScreenSettingsSection? = nil
+    ) {
+        self.tab = tab
+        self.title = title
+        self.keywords = keywords
+        self.highlightID = highlightID
+        self.lockScreenSection = lockScreenSection
+    }
 
     var id: String { "\(tab.rawValue)-\(title)" }
+}
+
+/// The two segments of the Lock Screen settings tab.
+///
+/// The tab holds fourteen sections, ten of which configure one widget each.
+/// All of them at once is a long scroll where the global settings -- the ones
+/// you came for when you are not adjusting a particular widget -- are buried
+/// among the per-widget ones.
+enum LockScreenSettingsSection: String, CaseIterable, Identifiable {
+    case general
+    case widgets
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: return String(localized: "General")
+        case .widgets: return String(localized: "Widgets")
+        }
+    }
+}
+
+private enum SettingsSearchIndex {
+    static let entries: [SettingsSearchEntry] = [
+        // General
+        SettingsSearchEntry(tab: .general, title: "Enable Minimalistic UI", keywords: ["minimalistic", "ui mode", "general"], highlightID: SettingsTab.general.highlightID(for: "Enable Minimalistic UI")),
+        SettingsSearchEntry(tab: .general, title: "Menubar icon", keywords: ["menu bar", "status bar", "icon"], highlightID: SettingsTab.general.highlightID(for: "Menubar icon")),
+        SettingsSearchEntry(tab: .general, title: "Launch at login", keywords: ["autostart", "startup"], highlightID: SettingsTab.general.highlightID(for: "Launch at login")),
+        SettingsSearchEntry(tab: .general, title: "Show on all displays", keywords: ["multi-display", "external monitor"], highlightID: SettingsTab.general.highlightID(for: "Show on all displays")),
+        SettingsSearchEntry(tab: .general, title: "Show on a specific display", keywords: ["preferred screen", "display picker"], highlightID: SettingsTab.general.highlightID(for: "Show on a specific display")),
+        SettingsSearchEntry(tab: .general, title: "Automatically switch displays", keywords: ["auto switch", "displays"], highlightID: SettingsTab.general.highlightID(for: "Automatically switch displays")),
+        SettingsSearchEntry(tab: .general, title: "Hide Dynamic Island during screenshots & recordings", keywords: ["privacy", "screenshot", "recording"], highlightID: SettingsTab.general.highlightID(for: "Hide Dynamic Island during screenshots & recordings")),
+        SettingsSearchEntry(tab: .general, title: "Enable Keep Awake", keywords: ["caffeinate", "keep awake", "prevent sleep", "insomnia", "no sleep"], highlightID: SettingsTab.general.highlightID(for: "Enable Keep Awake")),
+        SettingsSearchEntry(tab: .general, title: "Show Keep Awake icon in the notch", keywords: ["caffeinate", "keep awake", "icon", "notch"], highlightID: SettingsTab.general.highlightID(for: "Show Keep Awake icon in the notch")),
+        SettingsSearchEntry(tab: .general, title: "Default duration", keywords: ["caffeinate", "keep awake", "duration", "timeout"], highlightID: SettingsTab.general.highlightID(for: "Default duration")),
+        SettingsSearchEntry(tab: .general, title: "Also keep the display awake", keywords: ["caffeinate", "keep awake", "display sleep", "screen"], highlightID: SettingsTab.general.highlightID(for: "Also keep the display awake")),
+        SettingsSearchEntry(tab: .general, title: "Enable gestures", keywords: ["gestures", "trackpad"], highlightID: SettingsTab.general.highlightID(for: "Enable gestures")),
+        SettingsSearchEntry(tab: .general, title: "Close gesture", keywords: ["pinch", "swipe"], highlightID: SettingsTab.general.highlightID(for: "Close gesture")),
+        SettingsSearchEntry(tab: .general, title: "Reverse swipe gestures", keywords: ["reverse", "swipe", "media"], highlightID: SettingsTab.general.highlightID(for: "Reverse swipe gestures")),
+        SettingsSearchEntry(tab: .general, title: "Swipe between tabs", keywords: ["swipe", "tabs", "trackpad", "gesture"], highlightID: SettingsTab.general.highlightID(for: "Swipe between tabs")),
+        SettingsSearchEntry(tab: .general, title: "Reverse scroll gestures", keywords: ["reverse", "scroll", "open", "close"], highlightID: SettingsTab.general.highlightID(for: "Reverse scroll gestures")),
+        SettingsSearchEntry(tab: .general, title: "Arrow key seek", keywords: ["arrow", "keyboard", "key", "seek", "scrub", "rewind"], highlightID: SettingsTab.general.highlightID(for: "Arrow key seek")),
+        SettingsSearchEntry(tab: .general, title: "Extend hover area", keywords: ["hover", "cursor"], highlightID: SettingsTab.general.highlightID(for: "Extend hover area")),
+        SettingsSearchEntry(tab: .general, title: "Enable haptics", keywords: ["haptic", "feedback"], highlightID: SettingsTab.general.highlightID(for: "Enable haptics")),
+        SettingsSearchEntry(tab: .general, title: "Open to", keywords: ["default tab", "remember last tab", "startup"], highlightID: SettingsTab.general.highlightID(for: "Open to")),
+        SettingsSearchEntry(tab: .general, title: "Open notch on hover", keywords: ["hover to open", "auto open"], highlightID: SettingsTab.general.highlightID(for: "Open notch on hover")),
+        SettingsSearchEntry(tab: .general, title: "Notch animation speed", keywords: ["animation", "speed", "notch"], highlightID: SettingsTab.general.highlightID(for: "Notch animation speed")),
+        SettingsSearchEntry(tab: .general, title: "External display style", keywords: ["dynamic island", "pill", "external display", "non-notch", "floating", "capsule"], highlightID: SettingsTab.general.highlightID(for: "External display style")),
+        SettingsSearchEntry(tab: .general, title: "Island top margin", keywords: ["dynamic island", "pill", "gap", "offset", "menu bar", "external display"], highlightID: SettingsTab.general.highlightID(for: "Island top margin")),
+        SettingsSearchEntry(tab: .general, title: "Hide until hovered", keywords: ["hide", "hover", "external", "non-notch", "auto hide", "slide"], highlightID: SettingsTab.general.highlightID(for: "Hide until hovered")),
+        SettingsSearchEntry(tab: .general, title: "Open the full notch when hovered", keywords: ["hide", "hover", "external", "non-notch", "open directly", "expand"], highlightID: SettingsTab.general.highlightID(for: "Open the full notch when hovered")),
+        SettingsSearchEntry(tab: .general, title: "Hide in fullscreen", keywords: ["hide", "fullscreen", "full screen", "disappear", "always hide", "media", "dynamic island"], highlightID: SettingsTab.general.highlightID(for: "Hide in fullscreen")),
+        SettingsSearchEntry(tab: .general, title: "Show printing activity", keywords: ["print", "printer", "printing", "pages"], highlightID: SettingsTab.general.highlightID(for: "Show printing activity")),
+        SettingsSearchEntry(tab: .general, title: "Notch display height", keywords: ["display height", "menu bar size"], highlightID: SettingsTab.general.highlightID(for: "Notch display height")),
+        SettingsSearchEntry(tab: .general, title: "Export Settings", keywords: ["export", "backup", "save settings", "share settings", "json"], highlightID: nil),
+        SettingsSearchEntry(tab: .general, title: "Import Settings", keywords: ["import", "restore", "load settings", "settings file", "json"], highlightID: nil),
+        SettingsSearchEntry(tab: .general, title: "Clean screen", keywords: ["cleaning", "black screen", "wipe", "display"], highlightID: SettingsTab.general.highlightID(for: "Clean screen")),
+        SettingsSearchEntry(tab: .general, title: "Clean keyboard", keywords: ["cleaning", "lock keyboard", "wipe", "keys"], highlightID: SettingsTab.general.highlightID(for: "Clean keyboard")),
+
+        // Live Activities
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable screen recording detection", keywords: ["screen recording", "indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Screen Recording Detection")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Show recording indicator", keywords: ["recording indicator", "red dot"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Recording Indicator")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Recording Controls", keywords: ["screen recording", "stop button", "indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Recording Controls")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Recording Hover Style", keywords: ["screen recording", "hover", "inline", "stop"], highlightID: SettingsTab.liveActivities.highlightID(for: "Recording Hover Style")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable Focus detection", keywords: ["focus", "do not disturb", "dnd"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Focus Detection")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Show Focus indicator", keywords: ["focus icon", "moon"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Indicator")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Show Focus label", keywords: ["focus label", "text"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Label")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable camera detection", keywords: ["camera", "privacy indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Camera Detection")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable microphone detection", keywords: ["microphone", "privacy"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Microphone Detection")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable music live activity", keywords: ["music", "now playing"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable music live activity")),
+        SettingsSearchEntry(tab: .liveActivities, title: "Enable reminder live activity", keywords: ["reminder", "live activity"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable reminder live activity")),
+
+        // Battery (Charge)
+        SettingsSearchEntry(tab: .battery, title: "Show battery indicator", keywords: ["battery hud", "charge"], highlightID: SettingsTab.battery.highlightID(for: "Show battery indicator")),
+        SettingsSearchEntry(tab: .battery, title: "Show battery percentage", keywords: ["battery percent"], highlightID: SettingsTab.battery.highlightID(for: "Show battery percentage")),
+        SettingsSearchEntry(tab: .battery, title: "Show power status notifications", keywords: ["notifications", "power"], highlightID: SettingsTab.battery.highlightID(for: "Show power status notifications")),
+        SettingsSearchEntry(tab: .battery, title: "Show power status icons", keywords: ["power icons", "charging icon"], highlightID: SettingsTab.battery.highlightID(for: "Show power status icons")),
+        SettingsSearchEntry(tab: .battery, title: "Play low battery alert sound", keywords: ["low battery", "alert", "sound"], highlightID: SettingsTab.battery.highlightID(for: "Play low battery alert sound")),
+        SettingsSearchEntry(tab: .battery, title: "Charging HUD", keywords: ["battery", "charging", "temporary activity"], highlightID: SettingsTab.battery.highlightID(for: "Charging HUD")),
+        SettingsSearchEntry(tab: .battery, title: "Low battery HUD", keywords: ["battery", "low", "temporary activity"], highlightID: SettingsTab.battery.highlightID(for: "Low battery HUD")),
+        SettingsSearchEntry(tab: .battery, title: "Fully charged HUD", keywords: ["battery", "full", "temporary activity"], highlightID: SettingsTab.battery.highlightID(for: "Fully charged HUD")),
+        SettingsSearchEntry(tab: .battery, title: "Charging duration", keywords: ["charging", "duration", "seconds"], highlightID: SettingsTab.battery.highlightID(for: "Charging duration")),
+        SettingsSearchEntry(tab: .battery, title: "Low battery duration", keywords: ["low battery", "duration", "seconds"], highlightID: SettingsTab.battery.highlightID(for: "Low battery duration")),
+        SettingsSearchEntry(tab: .battery, title: "Full battery duration", keywords: ["full battery", "duration", "seconds"], highlightID: SettingsTab.battery.highlightID(for: "Full battery duration")),
+        SettingsSearchEntry(tab: .battery, title: "Test charging HUD", keywords: ["battery", "test", "charging", "preview"], highlightID: nil),
+        SettingsSearchEntry(tab: .battery, title: "Test low battery HUD", keywords: ["battery", "test", "low", "preview"], highlightID: nil),
+        SettingsSearchEntry(tab: .battery, title: "Test full battery HUD", keywords: ["battery", "test", "full", "preview"], highlightID: nil),
+        SettingsSearchEntry(tab: .battery, title: "Low battery style", keywords: ["battery", "style", "compact", "standard"], highlightID: SettingsTab.battery.highlightID(for: "Low battery style")),
+        SettingsSearchEntry(tab: .battery, title: "Low battery threshold", keywords: ["battery", "threshold", "percent"], highlightID: SettingsTab.battery.highlightID(for: "Low battery threshold")),
+        SettingsSearchEntry(tab: .battery, title: "Full battery style", keywords: ["battery", "style", "compact", "standard"], highlightID: SettingsTab.battery.highlightID(for: "Full battery style")),
+        SettingsSearchEntry(tab: .battery, title: "Full charge threshold", keywords: ["battery", "threshold", "full"], highlightID: SettingsTab.battery.highlightID(for: "Full charge threshold")),
+        SettingsSearchEntry(tab: .devices, title: "Enable per-app volume", keywords: ["per app volume", "app volume", "mixer", "audio", "mute app"], highlightID: SettingsTab.devices.highlightID(for: "Enable per-app volume")),
+        SettingsSearchEntry(tab: .devices, title: "Show app volume icon in the notch", keywords: ["per app volume", "icon", "notch", "mixer"], highlightID: SettingsTab.devices.highlightID(for: "Show app volume icon in the notch")),
+        SettingsSearchEntry(tab: .devices, title: "Reset all app volumes", keywords: ["per app volume", "reset", "mixer"], highlightID: SettingsTab.devices.highlightID(for: "Reset all app volumes")),
+
+        // HUDs
+        SettingsSearchEntry(tab: .devices, title: "Show Bluetooth device connections", keywords: ["bluetooth", "hud"], highlightID: SettingsTab.devices.highlightID(for: "Show Bluetooth device connections")),
+        SettingsSearchEntry(tab: .devices, title: "Use circular battery indicator", keywords: ["battery", "circular"], highlightID: SettingsTab.devices.highlightID(for: "Use circular battery indicator")),
+        SettingsSearchEntry(tab: .devices, title: "Show battery percentage text in HUD", keywords: ["battery text"], highlightID: SettingsTab.devices.highlightID(for: "Show battery percentage text in HUD")),
+        SettingsSearchEntry(tab: .devices, title: "Scroll device name in HUD", keywords: ["marquee", "device name"], highlightID: SettingsTab.devices.highlightID(for: "Scroll device name in HUD")),
+        SettingsSearchEntry(tab: .devices, title: "Use 3D Bluetooth HUD icon", keywords: ["bluetooth", "3d", "animation", "mov"], highlightID: SettingsTab.devices.highlightID(for: "Use 3D Bluetooth HUD icon")),
+        SettingsSearchEntry(tab: .devices, title: "Color-coded battery display", keywords: ["color", "battery"], highlightID: SettingsTab.devices.highlightID(for: "Color-coded battery display")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Color-coded volume display", keywords: ["volume", "color"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Color-coded volume display")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Smooth color transitions", keywords: ["gradient", "smooth"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Smooth color transitions")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Show percentages beside progress bars", keywords: ["percentages", "progress"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Show percentages beside progress bars")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "HUD style", keywords: ["inline", "compact"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "HUD style")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Progressbar style", keywords: ["progress", "style"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Progressbar style")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Enable glowing effect", keywords: ["glow", "indicator"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Enable glowing effect")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Use accent color", keywords: ["accent", "color"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Use accent color")),
+
+        // Custom OSD
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Enable Custom OSD", keywords: ["osd", "on-screen display", "custom osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Enable Custom OSD")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Volume OSD", keywords: ["volume", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Volume OSD")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Brightness OSD", keywords: ["brightness", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Brightness OSD")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Keyboard Backlight OSD", keywords: ["keyboard", "backlight", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Keyboard Backlight OSD")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Material", keywords: ["material", "frosted", "liquid", "glass", "solid", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Material")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Icon & Progress Color", keywords: ["color", "icon", "white", "black", "gray", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Icon & Progress Color")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Volume step", keywords: ["volume", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Volume step")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Volume fine step", keywords: ["volume", "fine", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Volume fine step")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Brightness step", keywords: ["brightness", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Brightness step")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Brightness fine step", keywords: ["brightness", "fine", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Brightness fine step")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Third-party DDC app integration", keywords: ["ddc", "third party", "external", "display", "betterdisplay", "lunar"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Third-party DDC app integration")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Third-party DDC provider", keywords: ["provider", "betterdisplay", "lunar", "integration", "refresh detection"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Third-party DDC provider")),
+        SettingsSearchEntry(tab: .hudAndOSD, title: "Enable external volume control listener", keywords: ["external volume", "ddc volume", "betterdisplay volume", "lunar volume", "disable native volume"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Enable external volume control listener")),
+
+        // Media
+        SettingsSearchEntry(tab: .media, title: "Music Source", keywords: ["media source", "controller"], highlightID: SettingsTab.media.highlightID(for: "Music Source")),
+        SettingsSearchEntry(tab: .media, title: "Skip buttons", keywords: ["skip", "controls", "±10"], highlightID: SettingsTab.media.highlightID(for: "Skip buttons")),
+        SettingsSearchEntry(tab: .media, title: "Sneak Peek Style", keywords: ["sneak peek", "preview"], highlightID: SettingsTab.media.highlightID(for: "Sneak Peek Style")),
+        SettingsSearchEntry(tab: .media, title: "Pinned lyric context", keywords: ["pinned lyrics", "lyric context", "lyrics lines", "closed notch", "lyrics height"], highlightID: SettingsTab.media.highlightID(for: "Pinned lyric context")),
+        SettingsSearchEntry(tab: .media, title: "Keep lyrics under the closed notch", keywords: ["lyrics", "pin", "pinned", "closed notch", "always show"], highlightID: SettingsTab.media.highlightID(for: "Keep lyrics under the closed notch")),
+        SettingsSearchEntry(tab: .media, title: "Show lyrics", keywords: ["lyrics", "song text", "side panel", "calendar", "inline"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
+        // Targets the lyrics toggle rather than the Highlight picker: the picker
+        // only exists while lyrics are on, so a search result pointing at it
+        // scrolls to nothing for anyone who has not turned them on yet -- which
+        // is everyone, by default.
+        SettingsSearchEntry(tab: .media, title: "Lyric highlight", keywords: ["lyrics", "highlight", "sweep", "gradient", "solid", "karaoke", "animation"], highlightID: SettingsTab.media.highlightID(for: "Show lyrics")),
+        SettingsSearchEntry(tab: .media, title: "Side lyrics width", keywords: ["lyrics", "width", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics width")),
+        SettingsSearchEntry(tab: .media, title: "Side lyrics horizontal offset", keywords: ["lyrics", "offset", "panel"], highlightID: SettingsTab.media.highlightID(for: "Side lyrics horizontal offset")),
+        SettingsSearchEntry(tab: .media, title: "Show live canvas in Dynamic Island", keywords: ["canvas", "live canvas", "album art", "dynamic island", "spotify canvas"], highlightID: SettingsTab.media.highlightID(for: "Show live canvas in Dynamic Island")),
+        SettingsSearchEntry(tab: .media, title: "Auto-hide inactive notch media player", keywords: ["auto hide", "inactive", "placeholder", "notch media"], highlightID: SettingsTab.media.highlightID(for: "Auto-hide inactive notch media player")),
+        SettingsSearchEntry(tab: .media, title: "Show Change Media Output control", keywords: ["airplay", "route picker", "media output"], highlightID: SettingsTab.media.highlightID(for: "Show Change Media Output control")),
+        SettingsSearchEntry(tab: .media, title: "Enable album art parallax", keywords: ["parallax", "lock screen", "album art"], highlightID: SettingsTab.media.highlightID(for: "Enable album art parallax")),
+        SettingsSearchEntry(tab: .media, title: "Enable album art parallax effect", keywords: ["parallax", "parallax effect", "album art"], highlightID: SettingsTab.media.highlightID(for: "Enable album art parallax effect")),
+
+        // Calendar
+        SettingsSearchEntry(tab: .calendar, title: "Show calendar", keywords: ["calendar", "events"], highlightID: SettingsTab.calendar.highlightID(for: "Show calendar")),
+        SettingsSearchEntry(tab: .calendar, title: "Enable reminder live activity", keywords: ["reminder", "live activity"], highlightID: SettingsTab.calendar.highlightID(for: "Enable reminder live activity")),
+        SettingsSearchEntry(tab: .calendar, title: "Countdown style", keywords: ["reminder countdown"], highlightID: SettingsTab.calendar.highlightID(for: "Countdown style")),
+        SettingsSearchEntry(tab: .calendar, title: "Show lock screen reminder", keywords: ["lock screen", "reminder widget"], highlightID: SettingsTab.calendar.highlightID(for: "Show lock screen reminder")),
+        SettingsSearchEntry(tab: .calendar, title: "Show next calendar event", keywords: ["calendar widget", "lock screen", "next event"], highlightID: SettingsTab.calendar.highlightID(for: "Show next calendar event")),
+        SettingsSearchEntry(tab: .calendar, title: "Show events within the next", keywords: ["calendar widget", "lookahead"], highlightID: SettingsTab.calendar.highlightID(for: "Show events within the next")),
+        SettingsSearchEntry(tab: .calendar, title: "Show events from all calendars", keywords: ["calendar widget", "selection"], highlightID: SettingsTab.calendar.highlightID(for: "Show events from all calendars")),
+        SettingsSearchEntry(tab: .calendar, title: "Show countdown", keywords: ["calendar widget", "countdown"], highlightID: SettingsTab.calendar.highlightID(for: "Show countdown")),
+        SettingsSearchEntry(tab: .calendar, title: "Show event for entire duration", keywords: ["calendar widget", "duration"], highlightID: SettingsTab.calendar.highlightID(for: "Show event for entire duration")),
+        SettingsSearchEntry(tab: .calendar, title: "Hide active event and show next upcoming event", keywords: ["calendar widget", "after start"], highlightID: SettingsTab.calendar.highlightID(for: "Hide active event and show next upcoming event")),
+        SettingsSearchEntry(tab: .calendar, title: "Show time remaining", keywords: ["calendar widget", "remaining"], highlightID: SettingsTab.calendar.highlightID(for: "Show time remaining")),
+        SettingsSearchEntry(tab: .calendar, title: "Show start time after event begins", keywords: ["calendar widget", "start time"], highlightID: SettingsTab.calendar.highlightID(for: "Show start time after event begins")),
+        SettingsSearchEntry(tab: .calendar, title: "Chip color", keywords: ["reminder chip", "color"], highlightID: SettingsTab.calendar.highlightID(for: "Chip color")),
+        SettingsSearchEntry(tab: .calendar, title: "Show date picker", keywords: ["calendar", "minimal", "month", "week"], highlightID: SettingsTab.calendar.highlightID(for: "Show date picker")),
+        SettingsSearchEntry(tab: .calendar, title: "Show beside music player", keywords: ["calendar", "music", "hide", "home"], highlightID: SettingsTab.calendar.highlightID(for: "Show beside music player")),
+        SettingsSearchEntry(tab: .calendar, title: "Hide all-day events", keywords: ["calendar", "all-day"], highlightID: SettingsTab.calendar.highlightID(for: "Hide all-day events")),
+        SettingsSearchEntry(tab: .calendar, title: "Hide completed reminders", keywords: ["reminder", "completed"], highlightID: SettingsTab.calendar.highlightID(for: "Hide completed reminders")),
+        SettingsSearchEntry(tab: .calendar, title: "Show full event titles", keywords: ["calendar", "titles"], highlightID: SettingsTab.calendar.highlightID(for: "Show full event titles")),
+        SettingsSearchEntry(tab: .calendar, title: "Auto-scroll to next event", keywords: ["calendar", "scroll"], highlightID: SettingsTab.calendar.highlightID(for: "Auto-scroll to next event")),
+
+        // Shelf
+        SettingsSearchEntry(tab: .shelf, title: "Enable shelf", keywords: ["shelf", "dock"], highlightID: SettingsTab.shelf.highlightID(for: "Enable shelf")),
+        SettingsSearchEntry(tab: .shelf, title: "Open shelf tab by default if items added", keywords: ["auto open", "shelf tab"], highlightID: SettingsTab.shelf.highlightID(for: "Open shelf tab by default if items added")),
+        SettingsSearchEntry(tab: .shelf, title: "Expanded drag detection area", keywords: ["shelf", "drag"], highlightID: SettingsTab.shelf.highlightID(for: "Expanded drag detection area")),
+        SettingsSearchEntry(tab: .shelf, title: "Copy items on drag", keywords: ["shelf", "drag", "copy"], highlightID: SettingsTab.shelf.highlightID(for: "Copy items on drag")),
+        SettingsSearchEntry(tab: .shelf, title: "Remove from shelf after dragging", keywords: ["shelf", "drag", "remove"], highlightID: SettingsTab.shelf.highlightID(for: "Remove from shelf after dragging")),
+        SettingsSearchEntry(tab: .shelf, title: "Quick Share Service", keywords: ["shelf", "share", "airdrop", "localsend"], highlightID: SettingsTab.shelf.highlightID(for: "Quick Share Service")),
+        SettingsSearchEntry(tab: .shelf, title: "LocalSend Device Picker Style", keywords: ["localsend", "glass", "picker", "material"], highlightID: SettingsTab.shelf.highlightID(for: "Device Picker Style")),
+
+        // Appearance
+        SettingsSearchEntry(tab: .appearance, title: "Main screen style", keywords: ["dynamic island", "pill", "non-notch", "display style", "notch style"], highlightID: SettingsTab.appearance.highlightID(for: "Main screen style")),
+        SettingsSearchEntry(tab: .appearance, title: "Settings icon in notch", keywords: ["settings button", "toolbar"], highlightID: SettingsTab.appearance.highlightID(for: "Settings icon in notch")),
+        SettingsSearchEntry(tab: .appearance, title: "Tab bar position", keywords: ["tabs", "tab bar", "rail", "left", "leading", "sidebar"], highlightID: SettingsTab.appearance.highlightID(for: "Tab bar position")),
+        SettingsSearchEntry(tab: .appearance, title: "Switch tabs on hover", keywords: ["tabs", "hover", "switch"], highlightID: SettingsTab.appearance.highlightID(for: "Switch tabs on hover")),
+        SettingsSearchEntry(tab: .appearance, title: "Liquid glass surface", keywords: ["glass", "blur", "transparency", "open notch"], highlightID: SettingsTab.appearance.highlightID(for: "Liquid glass surface")),
+        SettingsSearchEntry(tab: .appearance, title: "Floating dock", keywords: ["dock", "tabs", "tab bar", "open notch"], highlightID: SettingsTab.appearance.highlightID(for: "Floating dock")),
+        SettingsSearchEntry(tab: .appearance, title: "Enable window shadow", keywords: ["shadow", "appearance"], highlightID: SettingsTab.appearance.highlightID(for: "Enable window shadow")),
+        SettingsSearchEntry(tab: .appearance, title: "Corner radius scaling", keywords: ["corner radius", "shape"], highlightID: SettingsTab.appearance.highlightID(for: "Corner radius scaling")),
+        SettingsSearchEntry(tab: .appearance, title: "Use simpler close animation", keywords: ["close animation", "notch"], highlightID: SettingsTab.appearance.highlightID(for: "Use simpler close animation")),
+        SettingsSearchEntry(tab: .appearance, title: "Notch Width", keywords: ["expanded notch", "width", "resize"], highlightID: SettingsTab.appearance.highlightID(for: "Expanded notch width")),
+        SettingsSearchEntry(tab: .appearance, title: "Enable colored spectrograms", keywords: ["spectrogram", "audio"], highlightID: SettingsTab.appearance.highlightID(for: "Enable colored spectrograms")),
+        SettingsSearchEntry(tab: .appearance, title: "Enable blur effect behind album art", keywords: ["blur", "album art"], highlightID: SettingsTab.appearance.highlightID(for: "Enable blur effect behind album art")),
+        SettingsSearchEntry(tab: .appearance, title: "Slider color", keywords: ["slider", "accent"], highlightID: SettingsTab.appearance.highlightID(for: "Slider color")),
+        SettingsSearchEntry(tab: .appearance, title: "Enable Dynamic mirror", keywords: ["mirror", "reflection"], highlightID: SettingsTab.appearance.highlightID(for: "Enable Dynamic mirror")),
+        SettingsSearchEntry(tab: .appearance, title: "Mirror shape", keywords: ["mirror shape", "circle", "rectangle"], highlightID: SettingsTab.appearance.highlightID(for: "Mirror shape")),
+        SettingsSearchEntry(tab: .appearance, title: "Idle Animation", keywords: ["face animation", "idle", "cool face"], highlightID: SettingsTab.appearance.highlightID(for: "Idle Animation")),
+        SettingsSearchEntry(tab: .appearance, title: "App icon", keywords: ["app icon", "custom icon"], highlightID: SettingsTab.appearance.highlightID(for: "App icon")),
+
+        // Lock Screen
+        SettingsSearchEntry(tab: .lockScreen, title: "Preview lock screen widgets", keywords: ["preview", "lock screen", "widgets"], highlightID: SettingsTab.lockScreen.highlightID(for: "Preview lock screen widgets"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Widget appearance", keywords: ["appearance", "theme", "dark", "light", "contrast", "wallpaper"], highlightID: SettingsTab.lockScreen.highlightID(for: "Widget appearance"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Enable lock screen live activity", keywords: ["lock screen", "live activity"], highlightID: SettingsTab.lockScreen.highlightID(for: "Enable lock screen live activity"), lockScreenSection: .general),
+        SettingsSearchEntry(tab: .lockScreen, title: "Live activity icon", keywords: ["lock", "fingerprint", "touch id", "unlock", "biometric", "icon style"], highlightID: SettingsTab.lockScreen.highlightID(for: "Live activity icon"), lockScreenSection: .general),
+        SettingsSearchEntry(tab: .lockScreen, title: "Play lock/unlock sounds", keywords: ["chime", "sound"], highlightID: SettingsTab.lockScreen.highlightID(for: "Play lock/unlock sounds"), lockScreenSection: .general),
+        SettingsSearchEntry(tab: .lockScreen, title: "Material", keywords: ["glass", "frosted", "liquid"], highlightID: SettingsTab.lockScreen.highlightID(for: "Material"), lockScreenSection: .general),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen media panel", keywords: ["media panel", "lock screen media"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen media panel"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show media app icon", keywords: ["app icon", "media"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show media app icon"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show panel border", keywords: ["panel border"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show panel border"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Always show volume control", keywords: ["volume", "slider", "lock screen", "media output", "accessibility"], highlightID: SettingsTab.lockScreen.highlightID(for: "Always show volume control"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Open player with large album art", keywords: ["expanded", "large album art", "artwork"], highlightID: SettingsTab.lockScreen.highlightID(for: "Open player with large album art"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Enable media panel blur", keywords: ["blur", "media panel"], highlightID: SettingsTab.lockScreen.highlightID(for: "Enable media panel blur"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen timer", keywords: ["timer widget", "lock screen timer"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen timer"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Timer surface", keywords: ["timer glass", "classic", "blur"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer surface"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Timer glass material", keywords: ["frosted", "liquid", "timer material"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer glass material"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Timer liquid mode", keywords: ["timer", "standard", "custom"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer liquid mode"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Timer widget variant", keywords: ["timer variant", "liquid"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer widget variant"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen weather", keywords: ["weather widget"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen weather"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Widget layout", keywords: ["inline", "circular", "widget layout", "weather layout", "status widget"], highlightID: SettingsTab.lockScreen.highlightID(for: "Widget layout"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Weather data provider", keywords: ["wttr", "open meteo"], highlightID: SettingsTab.lockScreen.highlightID(for: "Weather data provider"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Hide widgets during screen saver", keywords: ["screensaver", "screen saver", "immersive"], highlightID: SettingsTab.lockScreen.highlightID(for: "Hide widgets during screen saver"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Use a custom location", keywords: ["city", "location", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use a custom location"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Temperature unit", keywords: ["celsius", "fahrenheit"], highlightID: SettingsTab.lockScreen.highlightID(for: "Temperature unit"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show location label", keywords: ["location", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show location label"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show charging status", keywords: ["charging", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show charging status"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show charging percentage", keywords: ["charging percentage"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show charging percentage"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show battery indicator", keywords: ["battery gauge", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show battery indicator"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Use MacBook icon when on battery", keywords: ["laptop icon", "battery"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use MacBook icon when on battery"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show Bluetooth battery", keywords: ["bluetooth", "gauge"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show Bluetooth battery"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show AQI widget", keywords: ["air quality", "aqi"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show AQI widget"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Air quality scale", keywords: ["aqi", "scale"], highlightID: SettingsTab.lockScreen.highlightID(for: "Air quality scale"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Use colored gauges", keywords: ["gauge tint", "monochrome"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use colored gauges"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen reminder", keywords: ["lock screen", "reminder widget"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen reminder"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Chip color", keywords: ["reminder chip", "color"], highlightID: SettingsTab.lockScreen.highlightID(for: "Chip color"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Reminder alignment", keywords: ["reminder", "alignment", "position"], highlightID: SettingsTab.lockScreen.highlightID(for: "Reminder alignment"), lockScreenSection: .widgets),
+        SettingsSearchEntry(tab: .lockScreen, title: "Reminder vertical offset", keywords: ["reminder", "offset", "position"], highlightID: SettingsTab.lockScreen.highlightID(for: "Reminder vertical offset"), lockScreenSection: .widgets),
+
+        // Weather
+        SettingsSearchEntry(tab: .weather, title: "Weather", keywords: ["weather", "temperature", "forecast"], highlightID: nil),
+
+        // Isle
+        SettingsSearchEntry(tab: .codingAgents, title: "Coding Agents", keywords: ["claude", "codex", "cursor", "gemini", "hooks", "permissions"], highlightID: nil),
+        SettingsSearchEntry(tab: .messagingApps, title: "Messaging Apps", keywords: ["whatsapp", "slack", "teams", "discord", "unread", "messages"], highlightID: nil),
+
+        // Shortcuts
+        SettingsSearchEntry(tab: .shortcuts, title: "Enable global keyboard shortcuts", keywords: ["keyboard", "shortcut"], highlightID: SettingsTab.shortcuts.highlightID(for: "Enable global keyboard shortcuts")),
+        SettingsSearchEntry(tab: .shortcuts, title: "Close automatically after 3 seconds", keywords: ["toggle notch open", "auto close", "auto hide", "shortcut", "hotkey"], highlightID: SettingsTab.shortcuts.highlightID(for: "Close automatically after 3 seconds")),
+
+        // Timer
+        SettingsSearchEntry(tab: .timer, title: "Enable timer feature", keywords: ["timer", "enable"], highlightID: SettingsTab.timer.highlightID(for: "Enable timer feature")),
+        SettingsSearchEntry(tab: .timer, title: "Mirror macOS Clock timers", keywords: ["system timer", "clock app"], highlightID: SettingsTab.timer.highlightID(for: "Mirror macOS Clock timers")),
+        SettingsSearchEntry(tab: .timer, title: "Show lock screen timer widget", keywords: ["lock screen", "timer widget"], highlightID: SettingsTab.timer.highlightID(for: "Show lock screen timer widget")),
+        SettingsSearchEntry(tab: .timer, title: "Timer surface", keywords: ["timer glass", "classic", "blur"], highlightID: SettingsTab.timer.highlightID(for: "Timer surface")),
+        SettingsSearchEntry(tab: .timer, title: "Timer glass material", keywords: ["frosted", "liquid", "timer material"], highlightID: SettingsTab.timer.highlightID(for: "Timer glass material")),
+        SettingsSearchEntry(tab: .timer, title: "Timer liquid mode", keywords: ["timer", "standard", "custom"], highlightID: SettingsTab.timer.highlightID(for: "Timer liquid mode")),
+        SettingsSearchEntry(tab: .timer, title: "Timer widget variant", keywords: ["timer variant", "liquid"], highlightID: SettingsTab.timer.highlightID(for: "Timer widget variant")),
+        SettingsSearchEntry(tab: .timer, title: "Timer tint", keywords: ["timer colour", "preset"], highlightID: SettingsTab.timer.highlightID(for: "Timer tint")),
+        SettingsSearchEntry(tab: .timer, title: "Solid colour", keywords: ["timer colour", "custom"], highlightID: SettingsTab.timer.highlightID(for: "Solid colour")),
+        SettingsSearchEntry(tab: .timer, title: "Progress style", keywords: ["progress", "bar", "ring"], highlightID: SettingsTab.timer.highlightID(for: "Progress style")),
+        SettingsSearchEntry(tab: .timer, title: "Accent colour", keywords: ["accent", "timer"], highlightID: SettingsTab.timer.highlightID(for: "Accent colour")),
+
+        // Stats
+        SettingsSearchEntry(tab: .stats, title: "Enable system stats monitoring", keywords: ["stats", "monitoring"], highlightID: SettingsTab.stats.highlightID(for: "Enable system stats monitoring")),
+        SettingsSearchEntry(tab: .stats, title: "Enable LLM Usage Monitor", keywords: ["llm", "usage", "ai", "monitor"], highlightID: SettingsTab.stats.highlightID(for: "Enable LLM Usage Monitor")),
+        SettingsSearchEntry(tab: .stats, title: "Show remaining quota instead of usage", keywords: ["llm", "usage", "ai", "quota", "remaining", "left"], highlightID: SettingsTab.stats.highlightID(for: "Show remaining quota instead of usage")),
+        SettingsSearchEntry(tab: .stats, title: "Claude Provider", keywords: ["llm", "claude", "provider", "toggle"], highlightID: SettingsTab.stats.highlightID(for: "Claude Provider")),
+        SettingsSearchEntry(tab: .stats, title: "Codex Provider", keywords: ["llm", "codex", "provider", "toggle"], highlightID: SettingsTab.stats.highlightID(for: "Codex Provider")),
+        SettingsSearchEntry(tab: .stats, title: "Copilot Provider", keywords: ["llm", "github", "copilot", "quota"], highlightID: SettingsTab.stats.highlightID(for: "Copilot Provider")),
+        SettingsSearchEntry(tab: .stats, title: "Cursor Provider", keywords: ["llm", "cursor", "provider", "toggle"], highlightID: SettingsTab.stats.highlightID(for: "Cursor Provider")),
+        SettingsSearchEntry(tab: .stats, title: "Antigravity Provider", keywords: ["llm", "antigravity", "provider", "toggle"], highlightID: SettingsTab.stats.highlightID(for: "Antigravity Provider")),
+        SettingsSearchEntry(tab: .stats, title: "New API Provider", keywords: ["llm", "new api", "newapi", "provider", "toggle"], highlightID: SettingsTab.stats.highlightID(for: "New API Provider")),
+        SettingsSearchEntry(tab: .stats, title: "OpenRouter Provider", keywords: ["llm", "openrouter", "provider", "toggle"], highlightID: SettingsTab.stats.highlightID(for: "OpenRouter Provider")),
+        SettingsSearchEntry(tab: .stats, title: "OpenRouter API Key", keywords: ["llm", "openrouter", "api", "key", "token"], highlightID: SettingsTab.stats.highlightID(for: "OpenRouter API Key")),
+        SettingsSearchEntry(tab: .stats, title: "OpenRouter Per-model Analytics", keywords: ["llm", "openrouter", "management", "key", "analytics"], highlightID: SettingsTab.stats.highlightID(for: "OpenRouter Per-model Analytics")),
+        SettingsSearchEntry(tab: .stats, title: "DeepSeek Provider", keywords: ["llm", "deepseek", "provider", "balance", "toggle"], highlightID: SettingsTab.stats.highlightID(for: "DeepSeek Provider")),
+        SettingsSearchEntry(tab: .stats, title: "DeepSeek API Key", keywords: ["llm", "deepseek", "api", "key", "token"], highlightID: SettingsTab.stats.highlightID(for: "DeepSeek API Key")),
+        SettingsSearchEntry(tab: .stats, title: "New API Accounts", keywords: ["llm", "new api", "newapi", "accounts", "key", "token"], highlightID: SettingsTab.stats.highlightID(for: "New API Accounts")),
+        SettingsSearchEntry(tab: .stats, title: "Stop monitoring after closing the notch", keywords: ["stats", "auto stop"], highlightID: SettingsTab.stats.highlightID(for: "Stop monitoring after closing the notch")),
+        SettingsSearchEntry(tab: .stats, title: "CPU Usage", keywords: ["cpu", "graph"], highlightID: SettingsTab.stats.highlightID(for: "CPU Usage")),
+        SettingsSearchEntry(tab: .stats, title: "Temperature unit", keywords: ["cpu", "temperature", "celsius", "fahrenheit"], highlightID: SettingsTab.stats.highlightID(for: "Temperature unit")),
+        SettingsSearchEntry(tab: .stats, title: "Memory Usage", keywords: ["memory", "ram"], highlightID: SettingsTab.stats.highlightID(for: "Memory Usage")),
+        SettingsSearchEntry(tab: .stats, title: "GPU Usage", keywords: ["gpu", "graphics"], highlightID: SettingsTab.stats.highlightID(for: "GPU Usage")),
+        SettingsSearchEntry(tab: .stats, title: "Network Activity", keywords: ["network", "graph"], highlightID: SettingsTab.stats.highlightID(for: "Network Activity")),
+        SettingsSearchEntry(tab: .stats, title: "Disk I/O", keywords: ["disk", "io"], highlightID: SettingsTab.stats.highlightID(for: "Disk I/O")),
+
+        // Clipboard
+        SettingsSearchEntry(tab: .clipboard, title: "Enable Clipboard Manager", keywords: ["clipboard", "manager"], highlightID: SettingsTab.clipboard.highlightID(for: "Enable Clipboard Manager")),
+        SettingsSearchEntry(tab: .clipboard, title: "Clipboard Source", keywords: ["maccy", "provider", "third-party", "clipboard"], highlightID: SettingsTab.clipboard.highlightID(for: "Clipboard Source")),
+        SettingsSearchEntry(tab: .clipboard, title: "Show Clipboard Icon", keywords: ["icon", "clipboard"], highlightID: SettingsTab.clipboard.highlightID(for: "Show Clipboard Icon")),
+        SettingsSearchEntry(tab: .clipboard, title: "Save History Across Restarts", keywords: ["clipboard", "history", "save", "persist", "privacy", "disk", "disable"], highlightID: SettingsTab.clipboard.highlightID(for: "Enable Clipboard Manager")),
+        SettingsSearchEntry(tab: .clipboard, title: "Display Mode", keywords: ["list", "grid", "clipboard"], highlightID: SettingsTab.clipboard.highlightID(for: "Display Mode")),
+        SettingsSearchEntry(tab: .clipboard, title: "History Size", keywords: ["history", "clipboard"], highlightID: SettingsTab.clipboard.highlightID(for: "History Size")),
+
+        // Screen Assistant
+        SettingsSearchEntry(tab: .screenAssistant, title: "Enable Screen Assistant", keywords: ["screen assistant", "ai"], highlightID: SettingsTab.screenAssistant.highlightID(for: "Enable Screen Assistant")),
+
+        // Color Picker
+        SettingsSearchEntry(tab: .colorPicker, title: "Enable Color Picker", keywords: ["color picker", "eyedropper"], highlightID: SettingsTab.colorPicker.highlightID(for: "Enable Color Picker")),
+        SettingsSearchEntry(tab: .colorPicker, title: "Show Color Picker Icon", keywords: ["color icon", "toolbar"], highlightID: SettingsTab.colorPicker.highlightID(for: "Show Color Picker Icon")),
+        SettingsSearchEntry(tab: .colorPicker, title: "Display Mode", keywords: ["color", "list"], highlightID: SettingsTab.colorPicker.highlightID(for: "Display Mode")),
+        SettingsSearchEntry(tab: .colorPicker, title: "History Size", keywords: ["color history"], highlightID: SettingsTab.colorPicker.highlightID(for: "History Size")),
+        SettingsSearchEntry(tab: .colorPicker, title: "Show All Color Formats", keywords: ["hex", "hsl", "color formats"], highlightID: SettingsTab.colorPicker.highlightID(for: "Show All Color Formats")),
+
+        // Terminal
+        SettingsSearchEntry(tab: .terminal, title: "Enable terminal", keywords: ["terminal", "guake", "shell"], highlightID: SettingsTab.terminal.highlightID(for: "Enable terminal")),
+        SettingsSearchEntry(tab: .terminal, title: "Shell path", keywords: ["shell", "zsh", "bash", "terminal"], highlightID: SettingsTab.terminal.highlightID(for: "Shell path")),
+        SettingsSearchEntry(tab: .terminal, title: "Font size", keywords: ["terminal", "font", "text size"], highlightID: SettingsTab.terminal.highlightID(for: "Font size")),
+        SettingsSearchEntry(tab: .terminal, title: "Terminal opacity", keywords: ["terminal", "opacity", "transparency", "blur", "background"], highlightID: SettingsTab.terminal.highlightID(for: "Terminal opacity")),
+        SettingsSearchEntry(tab: .terminal, title: "Maximum height", keywords: ["terminal", "height", "size"], highlightID: SettingsTab.terminal.highlightID(for: "Maximum height")),
+        SettingsSearchEntry(tab: .terminal, title: "Background color", keywords: ["terminal", "background", "color", "theme"], highlightID: SettingsTab.terminal.highlightID(for: "Background color")),
+        SettingsSearchEntry(tab: .terminal, title: "Foreground color", keywords: ["terminal", "foreground", "text color", "theme"], highlightID: SettingsTab.terminal.highlightID(for: "Foreground color")),
+        SettingsSearchEntry(tab: .terminal, title: "Cursor color", keywords: ["terminal", "cursor", "caret", "color"], highlightID: SettingsTab.terminal.highlightID(for: "Cursor color")),
+        SettingsSearchEntry(tab: .terminal, title: "Bold as bright", keywords: ["terminal", "bold", "bright", "colors"], highlightID: SettingsTab.terminal.highlightID(for: "Bold as bright")),
+        SettingsSearchEntry(tab: .terminal, title: "Cursor style", keywords: ["terminal", "cursor", "block", "underline", "bar", "blink"], highlightID: SettingsTab.terminal.highlightID(for: "Cursor style")),
+        SettingsSearchEntry(tab: .terminal, title: "Scrollback lines", keywords: ["terminal", "scrollback", "buffer", "history"], highlightID: SettingsTab.terminal.highlightID(for: "Scrollback lines")),
+        SettingsSearchEntry(tab: .terminal, title: "Option as Meta", keywords: ["terminal", "option", "meta", "alt", "key"], highlightID: SettingsTab.terminal.highlightID(for: "Option as Meta")),
+        SettingsSearchEntry(tab: .terminal, title: "Mouse reporting", keywords: ["terminal", "mouse", "reporting", "vim", "tmux"], highlightID: SettingsTab.terminal.highlightID(for: "Mouse reporting")),
+    ]
+
+    /// Which segment of the Lock Screen tab a search result lives on, or nil
+    /// when the id is not a Lock Screen setting.
+    static func lockScreenSection(forHighlightID id: String) -> LockScreenSettingsSection? {
+        entries.first { $0.tab == .lockScreen && $0.highlightID == id }?.lockScreenSection
+    }
 }
 
 final class SettingsHighlightCoordinator: ObservableObject {
@@ -326,9 +692,6 @@ struct SettingsView: View {
                 .padding(.horizontal, 12)
                 .padding(.top, 12)
 
-                Divider()
-                    .padding(.horizontal, 12)
-
                 List(selection: selectionBinding) {
                     ForEach(groupedFilteredTabs, id: \.group) { section in
                         Section {
@@ -349,7 +712,7 @@ struct SettingsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .toolbar(removing: .sidebarToggle)
                 .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 240)
-                .environment(\.defaultMinListRowHeight, 44)
+                .environment(\.defaultMinListRowHeight, 32)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } detail: {
@@ -431,51 +794,16 @@ struct SettingsView: View {
     }
 
     @ViewBuilder
-    private func sidebarIcon(for tab: SettingsTab) -> some View {
-        RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(
-                LinearGradient(
-                    colors: [
-                        tab.tint.opacity(1),
-                        tab.tint.opacity(0.7)
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .frame(width: 26, height: 26)
-            .overlay {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.2), lineWidth: 0.7)
-                    .blendMode(.plusLighter)
-            }
-            .shadow(color: tab.tint.opacity(0.35), radius: 2, x: 0, y: 1)
-            .overlay {
-                Image(systemName: tab.systemImage)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.white)
-            }
-    }
-
-    @ViewBuilder
     private func sidebarRow(for tab: SettingsTab) -> some View {
-        HStack(spacing: 10) {
-            sidebarIcon(for: tab)
-            Text(tab.title)
-            if tab == .downloads {
-                Spacer()
-                Text("BETA")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(
-                        Capsule()
-                            .fill(Color.blue)
-                    )
+        HStack(spacing: 8) {
+            SettingsTabIcon(tab: tab)
+            Text(LocalizedStringKey(tab.title))
+            if tab.isBeta {
+                Spacer(minLength: 4)
+                customBadge(text: "Beta")
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
     }
 
     private var availableTabs: [SettingsTab] {
@@ -495,18 +823,18 @@ struct SettingsView: View {
             .hudAndOSD,
             .battery,
             .stats,
+            .shortcuts,
             // Productivity
-            .timer,
             .calendar,
+            .timer,
             .notes,
             .messagingApps,
-            // Utilities
+            // Utilities (experimental panes last)
             .clipboard,
-            .screenAssistant,
-            .colorPicker,
             .shelf,
+            .colorPicker,
+            .screenAssistant,
             .downloads,
-            .shortcuts,
             // Developer
             .terminal,
             .codingAgents,
@@ -619,20 +947,13 @@ struct SettingsView: View {
                         selectSuggestion(suggestion)
                     } label: {
                         HStack(spacing: 10) {
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .fill(suggestion.tab.tint)
-                                .frame(width: 28, height: 28)
-                                .overlay {
-                                    Image(systemName: suggestion.tab.systemImage)
-                                        .font(.system(size: 13, weight: .semibold))
-                                        .foregroundStyle(Color.white)
-                                }
+                            SettingsTabIcon(tab: suggestion.tab)
 
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(suggestion.title)
+                                Text(LocalizedStringKey(suggestion.title))
                                     .font(.system(size: 13, weight: .semibold))
                                     .foregroundStyle(Color.primary)
-                                Text(suggestion.tab.title)
+                                Text(LocalizedStringKey(suggestion.tab.title))
                                     .font(.system(size: 11))
                                     .foregroundStyle(Color.secondary)
                             }
@@ -651,7 +972,7 @@ struct SettingsView: View {
 
                     if suggestion.id != suggestions.last?.id {
                         Divider()
-                            .padding(.leading, 48)
+                            .padding(.leading, 42)
                     }
                 }
             }
@@ -696,235 +1017,7 @@ struct SettingsView: View {
     }
 
     private var settingsSearchIndex: [SettingsSearchEntry] {
-        [
-            // General
-            SettingsSearchEntry(tab: .general, title: "Enable Minimalistic UI", keywords: ["minimalistic", "ui mode", "general"], highlightID: SettingsTab.general.highlightID(for: "Enable Minimalistic UI")),
-            SettingsSearchEntry(tab: .general, title: "Menubar icon", keywords: ["menu bar", "status bar", "icon"], highlightID: SettingsTab.general.highlightID(for: "Menubar icon")),
-            SettingsSearchEntry(tab: .general, title: "Launch at login", keywords: ["autostart", "startup"], highlightID: SettingsTab.general.highlightID(for: "Launch at login")),
-            SettingsSearchEntry(tab: .general, title: "Show on all displays", keywords: ["multi-display", "external monitor"], highlightID: SettingsTab.general.highlightID(for: "Show on all displays")),
-            SettingsSearchEntry(tab: .general, title: "Show on a specific display", keywords: ["preferred screen", "display picker"], highlightID: SettingsTab.general.highlightID(for: "Show on a specific display")),
-            SettingsSearchEntry(tab: .general, title: "Automatically switch displays", keywords: ["auto switch", "displays"], highlightID: SettingsTab.general.highlightID(for: "Automatically switch displays")),
-            SettingsSearchEntry(tab: .general, title: "Hide Dynamic Island during screenshots & recordings", keywords: ["privacy", "screenshot", "recording"], highlightID: SettingsTab.general.highlightID(for: "Hide Dynamic Island during screenshots & recordings")),
-            SettingsSearchEntry(tab: .general, title: "Enable gestures", keywords: ["gestures", "trackpad"], highlightID: SettingsTab.general.highlightID(for: "Enable gestures")),
-            SettingsSearchEntry(tab: .general, title: "Close gesture", keywords: ["pinch", "swipe"], highlightID: SettingsTab.general.highlightID(for: "Close gesture")),
-            SettingsSearchEntry(tab: .general, title: "Reverse swipe gestures", keywords: ["reverse", "swipe", "media"], highlightID: SettingsTab.general.highlightID(for: "Reverse swipe gestures")),
-            SettingsSearchEntry(tab: .general, title: "Reverse scroll gestures", keywords: ["reverse", "scroll", "open", "close"], highlightID: SettingsTab.general.highlightID(for: "Reverse scroll gestures")),
-            SettingsSearchEntry(tab: .general, title: "Extend hover area", keywords: ["hover", "cursor"], highlightID: SettingsTab.general.highlightID(for: "Extend hover area")),
-            SettingsSearchEntry(tab: .general, title: "Enable haptics", keywords: ["haptic", "feedback"], highlightID: SettingsTab.general.highlightID(for: "Enable haptics")),
-            SettingsSearchEntry(tab: .general, title: "Open notch on hover", keywords: ["hover to open", "auto open"], highlightID: SettingsTab.general.highlightID(for: "Open notch on hover")),
-            SettingsSearchEntry(tab: .general, title: "External display style", keywords: ["dynamic island", "pill", "external display", "non-notch", "floating", "capsule"], highlightID: SettingsTab.general.highlightID(for: "External display style")),
-            SettingsSearchEntry(tab: .general, title: "Hide until hovered", keywords: ["hide", "hover", "external", "non-notch", "auto hide", "slide"], highlightID: SettingsTab.general.highlightID(for: "Hide until hovered")),
-            SettingsSearchEntry(tab: .general, title: "Hide in fullscreen", keywords: ["hide", "fullscreen", "full screen", "disappear", "always hide", "media", "dynamic island"], highlightID: SettingsTab.general.highlightID(for: "Hide in fullscreen")),
-            SettingsSearchEntry(tab: .general, title: "Notch display height", keywords: ["display height", "menu bar size"], highlightID: SettingsTab.general.highlightID(for: "Notch display height")),
-
-            // Live Activities
-            SettingsSearchEntry(tab: .liveActivities, title: "Enable Screen Recording Detection", keywords: ["screen recording", "indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Screen Recording Detection")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Show Recording Indicator", keywords: ["recording indicator", "red dot"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Recording Indicator")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Enable Focus Detection", keywords: ["focus", "do not disturb", "dnd"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Focus Detection")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Show Focus Indicator", keywords: ["focus icon", "moon"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Indicator")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Show Focus Label", keywords: ["focus label", "text"], highlightID: SettingsTab.liveActivities.highlightID(for: "Show Focus Label")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Enable Camera Detection", keywords: ["camera", "privacy indicator"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Camera Detection")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Enable Microphone Detection", keywords: ["microphone", "privacy"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable Microphone Detection")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Enable music live activity", keywords: ["music", "now playing"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable music live activity")),
-            SettingsSearchEntry(tab: .liveActivities, title: "Enable reminder live activity", keywords: ["reminder", "live activity"], highlightID: SettingsTab.liveActivities.highlightID(for: "Enable reminder live activity")),
-
-            // Battery (Charge)
-            SettingsSearchEntry(tab: .battery, title: "Show battery indicator", keywords: ["battery hud", "charge"], highlightID: SettingsTab.battery.highlightID(for: "Show battery indicator")),
-            SettingsSearchEntry(tab: .battery, title: "Show battery percentage", keywords: ["battery percent"], highlightID: SettingsTab.battery.highlightID(for: "Show battery percentage")),
-            SettingsSearchEntry(tab: .battery, title: "Show power status notifications", keywords: ["notifications", "power"], highlightID: SettingsTab.battery.highlightID(for: "Show power status notifications")),
-            SettingsSearchEntry(tab: .battery, title: "Show power status icons", keywords: ["power icons", "charging icon"], highlightID: SettingsTab.battery.highlightID(for: "Show power status icons")),
-            SettingsSearchEntry(tab: .battery, title: "Play low battery alert sound", keywords: ["low battery", "alert", "sound"], highlightID: SettingsTab.battery.highlightID(for: "Play low battery alert sound")),
-            SettingsSearchEntry(tab: .battery, title: "Charging HUD", keywords: ["battery", "charging", "temporary activity"], highlightID: SettingsTab.battery.highlightID(for: "Charging HUD")),
-            SettingsSearchEntry(tab: .battery, title: "Low battery HUD", keywords: ["battery", "low", "temporary activity"], highlightID: SettingsTab.battery.highlightID(for: "Low battery HUD")),
-            SettingsSearchEntry(tab: .battery, title: "Fully charged HUD", keywords: ["battery", "full", "temporary activity"], highlightID: SettingsTab.battery.highlightID(for: "Fully charged HUD")),
-            SettingsSearchEntry(tab: .battery, title: "Charging duration", keywords: ["charging", "duration", "seconds"], highlightID: SettingsTab.battery.highlightID(for: "Charging duration")),
-            SettingsSearchEntry(tab: .battery, title: "Low battery duration", keywords: ["low battery", "duration", "seconds"], highlightID: SettingsTab.battery.highlightID(for: "Low battery duration")),
-            SettingsSearchEntry(tab: .battery, title: "Full battery duration", keywords: ["full battery", "duration", "seconds"], highlightID: SettingsTab.battery.highlightID(for: "Full battery duration")),
-            SettingsSearchEntry(tab: .battery, title: "Test charging HUD", keywords: ["battery", "test", "charging", "preview"], highlightID: nil),
-            SettingsSearchEntry(tab: .battery, title: "Test low battery HUD", keywords: ["battery", "test", "low", "preview"], highlightID: nil),
-            SettingsSearchEntry(tab: .battery, title: "Test full battery HUD", keywords: ["battery", "test", "full", "preview"], highlightID: nil),
-            SettingsSearchEntry(tab: .battery, title: "Low battery style", keywords: ["battery", "style", "compact", "standard"], highlightID: SettingsTab.battery.highlightID(for: "Low battery style")),
-            SettingsSearchEntry(tab: .battery, title: "Low battery threshold", keywords: ["battery", "threshold", "percent"], highlightID: SettingsTab.battery.highlightID(for: "Low battery threshold")),
-            SettingsSearchEntry(tab: .battery, title: "Full battery style", keywords: ["battery", "style", "compact", "standard"], highlightID: SettingsTab.battery.highlightID(for: "Full battery style")),
-            SettingsSearchEntry(tab: .battery, title: "Full charge threshold", keywords: ["battery", "threshold", "full"], highlightID: SettingsTab.battery.highlightID(for: "Full charge threshold")),
-
-            // HUDs
-            SettingsSearchEntry(tab: .devices, title: "Show Bluetooth device connections", keywords: ["bluetooth", "hud"], highlightID: SettingsTab.devices.highlightID(for: "Show Bluetooth device connections")),
-            SettingsSearchEntry(tab: .devices, title: "Use circular battery indicator", keywords: ["battery", "circular"], highlightID: SettingsTab.devices.highlightID(for: "Use circular battery indicator")),
-            SettingsSearchEntry(tab: .devices, title: "Show battery percentage text in HUD", keywords: ["battery text"], highlightID: SettingsTab.devices.highlightID(for: "Show battery percentage text in HUD")),
-            SettingsSearchEntry(tab: .devices, title: "Scroll device name in HUD", keywords: ["marquee", "device name"], highlightID: SettingsTab.devices.highlightID(for: "Scroll device name in HUD")),
-            SettingsSearchEntry(tab: .devices, title: "Use 3D Bluetooth HUD icon", keywords: ["bluetooth", "3d", "animation", "mov"], highlightID: SettingsTab.devices.highlightID(for: "Use 3D Bluetooth HUD icon")),
-            SettingsSearchEntry(tab: .devices, title: "Color-coded battery display", keywords: ["color", "battery"], highlightID: SettingsTab.devices.highlightID(for: "Color-coded battery display")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Color-coded volume display", keywords: ["volume", "color"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Color-coded volume display")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Smooth color transitions", keywords: ["gradient", "smooth"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Smooth color transitions")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Show percentages beside progress bars", keywords: ["percentages", "progress"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Show percentages beside progress bars")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "HUD style", keywords: ["inline", "compact"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "HUD style")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Progressbar style", keywords: ["progress", "style"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Progressbar style")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Enable glowing effect", keywords: ["glow", "indicator"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Enable glowing effect")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Use accent color", keywords: ["accent", "color"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Use accent color")),
-
-            // Custom OSD
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Enable Custom OSD", keywords: ["osd", "on-screen display", "custom osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Enable Custom OSD")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Volume OSD", keywords: ["volume", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Volume OSD")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Brightness OSD", keywords: ["brightness", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Brightness OSD")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Keyboard Backlight OSD", keywords: ["keyboard", "backlight", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Keyboard Backlight OSD")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Material", keywords: ["material", "frosted", "liquid", "glass", "solid", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Material")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Icon & Progress Color", keywords: ["color", "icon", "white", "black", "gray", "osd"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Icon & Progress Color")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Volume step", keywords: ["volume", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Volume step")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Volume fine step", keywords: ["volume", "fine", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Volume fine step")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Brightness step", keywords: ["brightness", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Brightness step")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Brightness fine step", keywords: ["brightness", "fine", "step", "percent"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Brightness fine step")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Third-party DDC app integration", keywords: ["ddc", "third party", "external", "display", "betterdisplay", "lunar"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Third-party DDC app integration")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Third-party DDC provider", keywords: ["provider", "betterdisplay", "lunar", "integration", "refresh detection"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Third-party DDC provider")),
-            SettingsSearchEntry(tab: .hudAndOSD, title: "Enable external volume control listener", keywords: ["external volume", "ddc volume", "betterdisplay volume", "lunar volume", "disable native volume"], highlightID: SettingsTab.hudAndOSD.highlightID(for: "Enable external volume control listener")),
-
-            // Media
-            SettingsSearchEntry(tab: .media, title: "Music Source", keywords: ["media source", "controller"], highlightID: SettingsTab.media.highlightID(for: "Music Source")),
-            SettingsSearchEntry(tab: .media, title: "Skip buttons", keywords: ["skip", "controls", "±10"], highlightID: SettingsTab.media.highlightID(for: "Skip buttons")),
-            SettingsSearchEntry(tab: .media, title: "Sneak Peek Style", keywords: ["sneak peek", "preview"], highlightID: SettingsTab.media.highlightID(for: "Sneak Peek Style")),
-            SettingsSearchEntry(tab: .media, title: "Enable lyrics", keywords: ["lyrics", "song text"], highlightID: SettingsTab.media.highlightID(for: "Enable lyrics")),
-            SettingsSearchEntry(tab: .media, title: "Show live canvas in Dynamic Island", keywords: ["canvas", "live canvas", "album art", "dynamic island", "spotify canvas"], highlightID: SettingsTab.media.highlightID(for: "Show live canvas in Dynamic Island")),
-            SettingsSearchEntry(tab: .media, title: "Auto-hide inactive notch media player", keywords: ["auto hide", "inactive", "placeholder", "notch media"], highlightID: SettingsTab.media.highlightID(for: "Auto-hide inactive notch media player")),
-            SettingsSearchEntry(tab: .media, title: "Show Change Media Output control", keywords: ["airplay", "route picker", "media output"], highlightID: SettingsTab.media.highlightID(for: "Show Change Media Output control")),
-            SettingsSearchEntry(tab: .media, title: "Enable album art parallax", keywords: ["parallax", "lock screen", "album art"], highlightID: SettingsTab.media.highlightID(for: "Enable album art parallax")),
-            SettingsSearchEntry(tab: .media, title: "Enable album art parallax effect", keywords: ["parallax", "parallax effect", "album art"], highlightID: SettingsTab.media.highlightID(for: "Enable album art parallax effect")),
-
-            // Calendar
-            SettingsSearchEntry(tab: .calendar, title: "Show calendar", keywords: ["calendar", "events"], highlightID: SettingsTab.calendar.highlightID(for: "Show calendar")),
-            SettingsSearchEntry(tab: .calendar, title: "Enable reminder live activity", keywords: ["reminder", "live activity"], highlightID: SettingsTab.calendar.highlightID(for: "Enable reminder live activity")),
-            SettingsSearchEntry(tab: .calendar, title: "Countdown style", keywords: ["reminder countdown"], highlightID: SettingsTab.calendar.highlightID(for: "Countdown style")),
-            SettingsSearchEntry(tab: .calendar, title: "Show lock screen reminder", keywords: ["lock screen", "reminder widget"], highlightID: SettingsTab.calendar.highlightID(for: "Show lock screen reminder")),
-            SettingsSearchEntry(tab: .calendar, title: "Show next calendar event", keywords: ["calendar widget", "lock screen", "next event"], highlightID: SettingsTab.calendar.highlightID(for: "Show next calendar event")),
-            SettingsSearchEntry(tab: .calendar, title: "Show events within the next", keywords: ["calendar widget", "lookahead"], highlightID: SettingsTab.calendar.highlightID(for: "Show events within the next")),
-            SettingsSearchEntry(tab: .calendar, title: "Show events from all calendars", keywords: ["calendar widget", "selection"], highlightID: SettingsTab.calendar.highlightID(for: "Show events from all calendars")),
-            SettingsSearchEntry(tab: .calendar, title: "Show countdown", keywords: ["calendar widget", "countdown"], highlightID: SettingsTab.calendar.highlightID(for: "Show countdown")),
-            SettingsSearchEntry(tab: .calendar, title: "Show event for entire duration", keywords: ["calendar widget", "duration"], highlightID: SettingsTab.calendar.highlightID(for: "Show event for entire duration")),
-            SettingsSearchEntry(tab: .calendar, title: "Hide active event and show next upcoming event", keywords: ["calendar widget", "after start"], highlightID: SettingsTab.calendar.highlightID(for: "Hide active event and show next upcoming event")),
-            SettingsSearchEntry(tab: .calendar, title: "Show time remaining", keywords: ["calendar widget", "remaining"], highlightID: SettingsTab.calendar.highlightID(for: "Show time remaining")),
-            SettingsSearchEntry(tab: .calendar, title: "Show start time after event begins", keywords: ["calendar widget", "start time"], highlightID: SettingsTab.calendar.highlightID(for: "Show start time after event begins")),
-            SettingsSearchEntry(tab: .calendar, title: "Chip color", keywords: ["reminder chip", "color"], highlightID: SettingsTab.calendar.highlightID(for: "Chip color")),
-            SettingsSearchEntry(tab: .calendar, title: "Hide all-day events", keywords: ["calendar", "all-day"], highlightID: SettingsTab.calendar.highlightID(for: "Hide all-day events")),
-            SettingsSearchEntry(tab: .calendar, title: "Hide completed reminders", keywords: ["reminder", "completed"], highlightID: SettingsTab.calendar.highlightID(for: "Hide completed reminders")),
-            SettingsSearchEntry(tab: .calendar, title: "Show full event titles", keywords: ["calendar", "titles"], highlightID: SettingsTab.calendar.highlightID(for: "Show full event titles")),
-            SettingsSearchEntry(tab: .calendar, title: "Auto-scroll to next event", keywords: ["calendar", "scroll"], highlightID: SettingsTab.calendar.highlightID(for: "Auto-scroll to next event")),
-
-            // Shelf
-            SettingsSearchEntry(tab: .shelf, title: "Enable shelf", keywords: ["shelf", "dock"], highlightID: SettingsTab.shelf.highlightID(for: "Enable shelf")),
-            SettingsSearchEntry(tab: .shelf, title: "Open shelf tab by default if items added", keywords: ["auto open", "shelf tab"], highlightID: SettingsTab.shelf.highlightID(for: "Open shelf tab by default if items added")),
-            SettingsSearchEntry(tab: .shelf, title: "Expanded drag detection area", keywords: ["shelf", "drag"], highlightID: SettingsTab.shelf.highlightID(for: "Expanded drag detection area")),
-            SettingsSearchEntry(tab: .shelf, title: "Copy items on drag", keywords: ["shelf", "drag", "copy"], highlightID: SettingsTab.shelf.highlightID(for: "Copy items on drag")),
-            SettingsSearchEntry(tab: .shelf, title: "Remove from shelf after dragging", keywords: ["shelf", "drag", "remove"], highlightID: SettingsTab.shelf.highlightID(for: "Remove from shelf after dragging")),
-            SettingsSearchEntry(tab: .shelf, title: "Quick Share Service", keywords: ["shelf", "share", "airdrop", "localsend"], highlightID: SettingsTab.shelf.highlightID(for: "Quick Share Service")),
-            SettingsSearchEntry(tab: .shelf, title: "LocalSend Device Picker Style", keywords: ["localsend", "glass", "picker", "material"], highlightID: SettingsTab.shelf.highlightID(for: "Device Picker Style")),
-
-            // Appearance
-            SettingsSearchEntry(tab: .appearance, title: "Main screen style", keywords: ["dynamic island", "pill", "non-notch", "display style", "notch style"], highlightID: SettingsTab.appearance.highlightID(for: "Main screen style")),
-            SettingsSearchEntry(tab: .appearance, title: "Settings icon in notch", keywords: ["settings button", "toolbar"], highlightID: SettingsTab.appearance.highlightID(for: "Settings icon in notch")),
-            SettingsSearchEntry(tab: .appearance, title: "Enable window shadow", keywords: ["shadow", "appearance"], highlightID: SettingsTab.appearance.highlightID(for: "Enable window shadow")),
-            SettingsSearchEntry(tab: .appearance, title: "Corner radius scaling", keywords: ["corner radius", "shape"], highlightID: SettingsTab.appearance.highlightID(for: "Corner radius scaling")),
-            SettingsSearchEntry(tab: .appearance, title: "Use simpler close animation", keywords: ["close animation", "notch"], highlightID: SettingsTab.appearance.highlightID(for: "Use simpler close animation")),
-            SettingsSearchEntry(tab: .appearance, title: "Notch Width", keywords: ["expanded notch", "width", "resize"], highlightID: SettingsTab.appearance.highlightID(for: "Expanded notch width")),
-            SettingsSearchEntry(tab: .appearance, title: "Enable colored spectrograms", keywords: ["spectrogram", "audio"], highlightID: SettingsTab.appearance.highlightID(for: "Enable colored spectrograms")),
-            SettingsSearchEntry(tab: .appearance, title: "Enable blur effect behind album art", keywords: ["blur", "album art"], highlightID: SettingsTab.appearance.highlightID(for: "Enable blur effect behind album art")),
-            SettingsSearchEntry(tab: .appearance, title: "Slider color", keywords: ["slider", "accent"], highlightID: SettingsTab.appearance.highlightID(for: "Slider color")),
-            SettingsSearchEntry(tab: .appearance, title: "Enable Dynamic mirror", keywords: ["mirror", "reflection"], highlightID: SettingsTab.appearance.highlightID(for: "Enable Dynamic mirror")),
-            SettingsSearchEntry(tab: .appearance, title: "Mirror shape", keywords: ["mirror shape", "circle", "rectangle"], highlightID: SettingsTab.appearance.highlightID(for: "Mirror shape")),
-            SettingsSearchEntry(tab: .appearance, title: "Idle Animation", keywords: ["face animation", "idle", "cool face"], highlightID: SettingsTab.appearance.highlightID(for: "Idle Animation")),
-            SettingsSearchEntry(tab: .appearance, title: "App icon", keywords: ["app icon", "custom icon"], highlightID: SettingsTab.appearance.highlightID(for: "App icon")),
-
-            // Lock Screen
-            SettingsSearchEntry(tab: .lockScreen, title: "Preview lock screen widgets", keywords: ["preview", "lock screen", "widgets"], highlightID: SettingsTab.lockScreen.highlightID(for: "Preview lock screen widgets")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Enable lock screen live activity", keywords: ["lock screen", "live activity"], highlightID: SettingsTab.lockScreen.highlightID(for: "Enable lock screen live activity")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Play lock/unlock sounds", keywords: ["chime", "sound"], highlightID: SettingsTab.lockScreen.highlightID(for: "Play lock/unlock sounds")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Material", keywords: ["glass", "frosted", "liquid"], highlightID: SettingsTab.lockScreen.highlightID(for: "Material")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen media panel", keywords: ["media panel", "lock screen media"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen media panel")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show media app icon", keywords: ["app icon", "media"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show media app icon")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show panel border", keywords: ["panel border"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show panel border")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Enable media panel blur", keywords: ["blur", "media panel"], highlightID: SettingsTab.lockScreen.highlightID(for: "Enable media panel blur")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen timer", keywords: ["timer widget", "lock screen timer"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen timer")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Timer surface", keywords: ["timer glass", "classic", "blur"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer surface")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Timer glass material", keywords: ["frosted", "liquid", "timer material"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer glass material")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Timer liquid mode", keywords: ["timer", "standard", "custom"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer liquid mode")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Timer widget variant", keywords: ["timer variant", "liquid"], highlightID: SettingsTab.lockScreen.highlightID(for: "Timer widget variant")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen weather", keywords: ["weather widget"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen weather")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Layout", keywords: ["inline", "circular", "weather layout"], highlightID: SettingsTab.lockScreen.highlightID(for: "Layout")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Weather data provider", keywords: ["wttr", "open meteo"], highlightID: SettingsTab.lockScreen.highlightID(for: "Weather data provider")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Temperature unit", keywords: ["celsius", "fahrenheit"], highlightID: SettingsTab.lockScreen.highlightID(for: "Temperature unit")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show location label", keywords: ["location", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show location label")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show charging status", keywords: ["charging", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show charging status")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show charging percentage", keywords: ["charging percentage"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show charging percentage")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show battery indicator", keywords: ["battery gauge", "weather"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show battery indicator")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Use MacBook icon when on battery", keywords: ["laptop icon", "battery"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use MacBook icon when on battery")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show Bluetooth battery", keywords: ["bluetooth", "gauge"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show Bluetooth battery")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show AQI widget", keywords: ["air quality", "aqi"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show AQI widget")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Air quality scale", keywords: ["aqi", "scale"], highlightID: SettingsTab.lockScreen.highlightID(for: "Air quality scale")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Use colored gauges", keywords: ["gauge tint", "monochrome"], highlightID: SettingsTab.lockScreen.highlightID(for: "Use colored gauges")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Show lock screen reminder", keywords: ["lock screen", "reminder widget"], highlightID: SettingsTab.lockScreen.highlightID(for: "Show lock screen reminder")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Chip color", keywords: ["reminder chip", "color"], highlightID: SettingsTab.lockScreen.highlightID(for: "Chip color")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Reminder alignment", keywords: ["reminder", "alignment", "position"], highlightID: SettingsTab.lockScreen.highlightID(for: "Reminder alignment")),
-            SettingsSearchEntry(tab: .lockScreen, title: "Reminder vertical offset", keywords: ["reminder", "offset", "position"], highlightID: SettingsTab.lockScreen.highlightID(for: "Reminder vertical offset")),
-
-            // Weather
-            SettingsSearchEntry(tab: .weather, title: "Weather", keywords: ["weather", "temperature", "forecast"], highlightID: nil),
-
-            // Shortcuts
-            SettingsSearchEntry(tab: .shortcuts, title: "Enable global keyboard shortcuts", keywords: ["keyboard", "shortcut"], highlightID: SettingsTab.shortcuts.highlightID(for: "Enable global keyboard shortcuts")),
-
-            // Timer
-            SettingsSearchEntry(tab: .timer, title: "Enable timer feature", keywords: ["timer", "enable"], highlightID: SettingsTab.timer.highlightID(for: "Enable timer feature")),
-            SettingsSearchEntry(tab: .timer, title: "Mirror macOS Clock timers", keywords: ["system timer", "clock app"], highlightID: SettingsTab.timer.highlightID(for: "Mirror macOS Clock timers")),
-            SettingsSearchEntry(tab: .timer, title: "Show lock screen timer widget", keywords: ["lock screen", "timer widget"], highlightID: SettingsTab.timer.highlightID(for: "Show lock screen timer widget")),
-            SettingsSearchEntry(tab: .timer, title: "Timer surface", keywords: ["timer glass", "classic", "blur"], highlightID: SettingsTab.timer.highlightID(for: "Timer surface")),
-            SettingsSearchEntry(tab: .timer, title: "Timer glass material", keywords: ["frosted", "liquid", "timer material"], highlightID: SettingsTab.timer.highlightID(for: "Timer glass material")),
-            SettingsSearchEntry(tab: .timer, title: "Timer liquid mode", keywords: ["timer", "standard", "custom"], highlightID: SettingsTab.timer.highlightID(for: "Timer liquid mode")),
-            SettingsSearchEntry(tab: .timer, title: "Timer widget variant", keywords: ["timer variant", "liquid"], highlightID: SettingsTab.timer.highlightID(for: "Timer widget variant")),
-            SettingsSearchEntry(tab: .timer, title: "Timer tint", keywords: ["timer colour", "preset"], highlightID: SettingsTab.timer.highlightID(for: "Timer tint")),
-            SettingsSearchEntry(tab: .timer, title: "Solid colour", keywords: ["timer colour", "custom"], highlightID: SettingsTab.timer.highlightID(for: "Solid colour")),
-            SettingsSearchEntry(tab: .timer, title: "Progress style", keywords: ["progress", "bar", "ring"], highlightID: SettingsTab.timer.highlightID(for: "Progress style")),
-            SettingsSearchEntry(tab: .timer, title: "Accent colour", keywords: ["accent", "timer"], highlightID: SettingsTab.timer.highlightID(for: "Accent colour")),
-
-            // Stats
-            SettingsSearchEntry(tab: .stats, title: "Enable system stats monitoring", keywords: ["stats", "monitoring"], highlightID: SettingsTab.stats.highlightID(for: "Enable system stats monitoring")),
-            SettingsSearchEntry(tab: .stats, title: "Stop monitoring after closing the notch", keywords: ["stats", "auto stop"], highlightID: SettingsTab.stats.highlightID(for: "Stop monitoring after closing the notch")),
-            SettingsSearchEntry(tab: .stats, title: "CPU Usage", keywords: ["cpu", "graph"], highlightID: SettingsTab.stats.highlightID(for: "CPU Usage")),
-            SettingsSearchEntry(tab: .stats, title: "Temperature unit", keywords: ["cpu", "temperature", "celsius", "fahrenheit"], highlightID: SettingsTab.stats.highlightID(for: "Temperature unit")),
-            SettingsSearchEntry(tab: .stats, title: "Memory Usage", keywords: ["memory", "ram"], highlightID: SettingsTab.stats.highlightID(for: "Memory Usage")),
-            SettingsSearchEntry(tab: .stats, title: "GPU Usage", keywords: ["gpu", "graphics"], highlightID: SettingsTab.stats.highlightID(for: "GPU Usage")),
-            SettingsSearchEntry(tab: .stats, title: "Network Activity", keywords: ["network", "graph"], highlightID: SettingsTab.stats.highlightID(for: "Network Activity")),
-            SettingsSearchEntry(tab: .stats, title: "Disk I/O", keywords: ["disk", "io"], highlightID: SettingsTab.stats.highlightID(for: "Disk I/O")),
-
-            // Clipboard
-            SettingsSearchEntry(tab: .clipboard, title: "Enable Clipboard Manager", keywords: ["clipboard", "manager"], highlightID: SettingsTab.clipboard.highlightID(for: "Enable Clipboard Manager")),
-            SettingsSearchEntry(tab: .clipboard, title: "Show Clipboard Icon", keywords: ["icon", "clipboard"], highlightID: SettingsTab.clipboard.highlightID(for: "Show Clipboard Icon")),
-            SettingsSearchEntry(tab: .clipboard, title: "Display Mode", keywords: ["list", "grid", "clipboard"], highlightID: SettingsTab.clipboard.highlightID(for: "Display Mode")),
-            SettingsSearchEntry(tab: .clipboard, title: "History Size", keywords: ["history", "clipboard"], highlightID: SettingsTab.clipboard.highlightID(for: "History Size")),
-
-            // Screen Assistant
-            SettingsSearchEntry(tab: .screenAssistant, title: "Enable Screen Assistant", keywords: ["screen assistant", "ai"], highlightID: SettingsTab.screenAssistant.highlightID(for: "Enable Screen Assistant")),
-            SettingsSearchEntry(tab: .screenAssistant, title: "Display Mode", keywords: ["screen assistant", "mode"], highlightID: SettingsTab.screenAssistant.highlightID(for: "Display Mode")),
-
-            // Color Picker
-            SettingsSearchEntry(tab: .colorPicker, title: "Enable Color Picker", keywords: ["color picker", "eyedropper"], highlightID: SettingsTab.colorPicker.highlightID(for: "Enable Color Picker")),
-            SettingsSearchEntry(tab: .colorPicker, title: "Show Color Picker Icon", keywords: ["color icon", "toolbar"], highlightID: SettingsTab.colorPicker.highlightID(for: "Show Color Picker Icon")),
-            SettingsSearchEntry(tab: .colorPicker, title: "Display Mode", keywords: ["color", "list"], highlightID: SettingsTab.colorPicker.highlightID(for: "Display Mode")),
-            SettingsSearchEntry(tab: .colorPicker, title: "History Size", keywords: ["color history"], highlightID: SettingsTab.colorPicker.highlightID(for: "History Size")),
-            SettingsSearchEntry(tab: .colorPicker, title: "Show All Color Formats", keywords: ["hex", "hsl", "color formats"], highlightID: SettingsTab.colorPicker.highlightID(for: "Show All Color Formats")),
-
-            // Terminal
-            SettingsSearchEntry(tab: .terminal, title: "Enable terminal", keywords: ["terminal", "guake", "shell"], highlightID: SettingsTab.terminal.highlightID(for: "Enable terminal")),
-            SettingsSearchEntry(tab: .terminal, title: "Shell path", keywords: ["shell", "zsh", "bash", "terminal"], highlightID: SettingsTab.terminal.highlightID(for: "Shell path")),
-            SettingsSearchEntry(tab: .terminal, title: "Font size", keywords: ["terminal", "font", "text size"], highlightID: SettingsTab.terminal.highlightID(for: "Font size")),
-            SettingsSearchEntry(tab: .terminal, title: "Terminal opacity", keywords: ["terminal", "opacity", "transparency", "blur", "background"], highlightID: SettingsTab.terminal.highlightID(for: "Terminal opacity")),
-            SettingsSearchEntry(tab: .terminal, title: "Maximum height", keywords: ["terminal", "height", "size"], highlightID: SettingsTab.terminal.highlightID(for: "Maximum height")),
-            SettingsSearchEntry(tab: .terminal, title: "Background color", keywords: ["terminal", "background", "color", "theme"], highlightID: SettingsTab.terminal.highlightID(for: "Background color")),
-            SettingsSearchEntry(tab: .terminal, title: "Foreground color", keywords: ["terminal", "foreground", "text color", "theme"], highlightID: SettingsTab.terminal.highlightID(for: "Foreground color")),
-            SettingsSearchEntry(tab: .terminal, title: "Cursor color", keywords: ["terminal", "cursor", "caret", "color"], highlightID: SettingsTab.terminal.highlightID(for: "Cursor color")),
-            SettingsSearchEntry(tab: .terminal, title: "Bold as bright", keywords: ["terminal", "bold", "bright", "colors"], highlightID: SettingsTab.terminal.highlightID(for: "Bold as bright")),
-            SettingsSearchEntry(tab: .terminal, title: "Cursor style", keywords: ["terminal", "cursor", "block", "underline", "bar", "blink"], highlightID: SettingsTab.terminal.highlightID(for: "Cursor style")),
-            SettingsSearchEntry(tab: .terminal, title: "Scrollback lines", keywords: ["terminal", "scrollback", "buffer", "history"], highlightID: SettingsTab.terminal.highlightID(for: "Scrollback lines")),
-            SettingsSearchEntry(tab: .terminal, title: "Option as Meta", keywords: ["terminal", "option", "meta", "alt", "key"], highlightID: SettingsTab.terminal.highlightID(for: "Option as Meta")),
-            SettingsSearchEntry(tab: .terminal, title: "Mouse reporting", keywords: ["terminal", "mouse", "reporting", "vim", "tmux"], highlightID: SettingsTab.terminal.highlightID(for: "Mouse reporting")),
-        ]
+        SettingsSearchIndex.entries
     }
 
     private func isTabVisible(_ tab: SettingsTab) -> Bool {
@@ -1046,59 +1139,60 @@ struct SettingsView: View {
 }
 
 struct GeneralSettings: View {
-    @State private var screens: [String] = NSScreen.screens.compactMap { $0.localizedName }
+    @State private var screens: [(uuid: String, label: String)] = NSScreen.displayPickerItems()
     @EnvironmentObject var vm: DynamicIslandViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
     @Default(.mirrorShape) var mirrorShape
     @Default(.showEmojis) var showEmojis
     @Default(.gestureSensitivity) var gestureSensitivity
     @Default(.minimumHoverDuration) var minimumHoverDuration
+    @Default(.notchAnimationSpeed) var notchAnimationSpeed
     @Default(.nonNotchHeight) var nonNotchHeight
     @Default(.nonNotchHeightMode) var nonNotchHeightMode
     @Default(.notchHeight) var notchHeight
+    @Default(.closedNotchWidth) var closedNotchWidth
+    @Default(.customizePhysicalNotchWidth) var customizePhysicalNotchWidth
     @Default(.notchHeightMode) var notchHeightMode
     @Default(.showOnAllDisplays) var showOnAllDisplays
     @Default(.automaticallySwitchDisplay) var automaticallySwitchDisplay
     @Default(.enableGestures) var enableGestures
     @Default(.openNotchOnHover) var openNotchOnHover
     @Default(.enableMinimalisticUI) var enableMinimalisticUI
+    @Default(.showBatteryIndicator) var showBatteryIndicator
+    @Default(.showMinimalisticBatteryIndicator) var showMinimalisticBatteryIndicator
+    @Default(.showKeyboardCleaningIcon) var showKeyboardCleaningIcon
     @Default(.enableHorizontalMusicGestures) var enableHorizontalMusicGestures
     @Default(.musicGestureBehavior) var musicGestureBehavior
     @Default(.reverseSwipeGestures) var reverseSwipeGestures
     @Default(.reverseScrollGestures) var reverseScrollGestures
     @Default(.externalDisplayStyle) var externalDisplayStyle
+    @Default(.dynamicIslandTopMargin) var dynamicIslandTopMargin
     @Default(.hideNonNotchUntilHover) var hideNonNotchUntilHover
     @Default(.hideNotchOption) var hideNotchOption
+    @Default(.enableCaffeinate) var enableCaffeinate
+    @Default(.caffeinateDefaultDuration) var caffeinateDefaultDuration
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.general.highlightID(for: title)
     }
 
+    /// Bridges the picker to the coordinator: persists the stable display UUID and
+    /// keeps the legacy display-name preference in sync for downstream consumers.
+    private var preferredDisplayBinding: Binding<String> {
+        Binding(
+            get: { coordinator.preferredNSScreen()?.displayUUID ?? coordinator.preferredScreenUUID },
+            set: { newUUID in
+                coordinator.preferredScreenUUID = newUUID
+                if let screen = NSScreen.screens.first(where: { $0.displayUUID == newUUID }) {
+                    coordinator.preferredScreen = screen.localizedName
+                }
+            }
+        )
+    }
+
     var body: some View {
         Form {
-            Section {
-                Defaults.Toggle(key: .enableMinimalisticUI) {
-                    Text("Enable Minimalistic UI")
-                }
-                .onChange(of: enableMinimalisticUI) { _, newValue in
-                    if newValue {
-                        // Auto-enable simpler animation mode
-                        Defaults[.useModernCloseAnimation] = true
-                    }
-                }
-                .settingsHighlight(id: highlightID("Enable Minimalistic UI"))
-
-                Defaults.Toggle(key: .showBatteryPercentInside) {
-                    Text("Show battery percentage inside icon")
-                }
-                .disabled(!enableMinimalisticUI)
-                .settingsHighlight(id: highlightID("Show battery percentage inside icon"))
-            } header: {
-                Text("UI Mode")
-            } footer: {
-                Text("Minimalistic mode focuses on media controls and system HUDs, hiding all extra features for a clean, focused experience. Automatically enables simpler animations.")
-            }
-
             Section {
                 Defaults.Toggle(key: .menubarIcon) {
                     Text("Menubar icon")
@@ -1115,13 +1209,13 @@ struct GeneralSettings: View {
                     NotificationCenter.default.post(name: Notification.Name.showOnAllDisplaysChanged, object: nil)
                 }
                 .settingsHighlight(id: highlightID("Show on all displays"))
-                Picker("Show on a specific display", selection: $coordinator.preferredScreen) {
-                    ForEach(screens, id: \.self) { screen in
-                        Text(screen)
+                Picker("Show on a specific display", selection: preferredDisplayBinding) {
+                    ForEach(screens, id: \.uuid) { screen in
+                        Text(screen.label).tag(screen.uuid)
                     }
                 }
                 .onChange(of: NSScreen.screens) {
-                    screens =  NSScreen.screens.compactMap({$0.localizedName})
+                    screens = NSScreen.displayPickerItems()
                 }
                 .disabled(showOnAllDisplays)
                 .settingsHighlight(id: highlightID("Show on a specific display"))
@@ -1140,6 +1234,34 @@ struct GeneralSettings: View {
             } header: {
                 Text("System features")
             }
+
+            Section {
+                Defaults.Toggle(key: .enableMinimalisticUI) {
+                    Text("Enable Minimalistic UI")
+                }
+                .onChange(of: enableMinimalisticUI) { _, newValue in
+                    if newValue {
+                        // Auto-enable simpler animation mode
+                        Defaults[.useModernCloseAnimation] = true
+                    }
+                }
+                .settingsHighlight(id: highlightID("Enable Minimalistic UI"))
+
+                // Only applies to the minimalistic layout; the standard notch uses
+                // "Show battery indicator" in Battery settings (#930).
+                if enableMinimalisticUI {
+                    Defaults.Toggle(key: .showMinimalisticBatteryIndicator) {
+                        Text("Show battery in Minimalistic UI")
+                    }
+                    .settingsHighlight(id: highlightID("Show battery indicator in Minimalistic UI"))
+                }
+            } header: {
+                Text("UI mode")
+            } footer: {
+                Text("Minimalistic mode focuses on media controls and system HUDs, hiding all extra features for a clean, focused experience. Automatically enables simpler animations.")
+            }
+
+            NotchBehaviour()
 
             Section {
                 Picker(selection: $notchHeightMode, label:
@@ -1199,10 +1321,8 @@ struct GeneralSettings: View {
                     }
                 }
             } header: {
-                Text("Notch Height")
+                Text("Notch height")
             }
-
-            NotchBehaviour()
 
             Section {
                 Toggle("Show music / timer / reminder sneak peeks", isOn: Binding(
@@ -1241,6 +1361,65 @@ struct GeneralSettings: View {
             }
 
             gestureControls()
+
+            Section {
+                Defaults.Toggle(key: .enableCaffeinate) {
+                    Text("Enable Keep Awake")
+                }
+                .settingsHighlight(id: highlightID("Enable Keep Awake"))
+
+                Defaults.Toggle(key: .showCaffeinateIcon) {
+                    Text("Show Keep Awake icon in the notch")
+                }
+                .disabled(!enableCaffeinate)
+                .settingsHighlight(id: highlightID("Show Keep Awake icon in the notch"))
+
+                Picker("Default duration", selection: $caffeinateDefaultDuration) {
+                    ForEach(CaffeinateDuration.allCases) { duration in
+                        Text(duration.displayName).tag(duration)
+                    }
+                }
+                .disabled(!enableCaffeinate)
+                .settingsHighlight(id: highlightID("Default duration"))
+
+                Defaults.Toggle(key: .caffeinateKeepsDisplayAwake) {
+                    Text("Also keep the display awake")
+                }
+                .disabled(!enableCaffeinate)
+                .settingsHighlight(id: highlightID("Also keep the display awake"))
+            } header: {
+                Text("Keep Awake")
+            } footer: {
+                Text("Holds a power assertion so the Mac will not sleep, the way the caffeinate command does. Turning this off also ends a session that is already running. With the display option off, the screen can still sleep while the system stays up.")
+            }
+
+            Section {
+                Defaults.Toggle(key: .showScreenCleaningIcon) {
+                    Text("Clean screen")
+                }
+                .settingsHighlight(id: highlightID("Clean screen"))
+
+                Defaults.Toggle(key: .showKeyboardCleaningIcon) {
+                    Text("Clean keyboard")
+                }
+                // Ask for Accessibility when the user opts in, not on first use in the notch.
+                .onChange(of: showKeyboardCleaningIcon) {
+                    if showKeyboardCleaningIcon {
+                        KeyboardCleaningManager.shared.requestAccessibilityPermissionIfNeeded()
+                    }
+                }
+                .settingsHighlight(id: highlightID("Clean keyboard"))
+
+                Text("Cleaning the keyboard blocks key presses and needs Accessibility permission. Click anywhere to finish; it also stops on its own after two minutes.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Cleaning")
+            } footer: {
+                Text("Adds buttons to the notch header. Cleaning modes are never restored after a restart.")
+            }
+
+            SettingsPorterSection()
         }
         .toolbar {
             Button("Quit app") {
@@ -1271,13 +1450,11 @@ struct GeneralSettings: View {
                 .settingsHighlight(id: highlightID("Horizontal media gestures"))
 
                 if enableHorizontalMusicGestures {
-                    Picker("Gesture skip behavior", selection: $musicGestureBehavior) {
-                        ForEach(MusicSkipBehavior.allCases) { behavior in
-                            Text(behavior.displayName)
-                                .tag(behavior)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    SettingsSegmentedPicker(
+                        "Gesture skip behavior",
+                        selection: $musicGestureBehavior,
+                        items: Array(MusicSkipBehavior.allCases)
+                    ) { $0.displayName }
                     .settingsHighlight(id: highlightID("Gesture skip behavior"))
 
                     Text(musicGestureBehavior.description)
@@ -1289,6 +1466,15 @@ struct GeneralSettings: View {
                     }
                     .settingsHighlight(id: highlightID("Reverse swipe gestures"))
                 }
+
+                Defaults.Toggle(key: .swipeBetweenTabs) {
+                    Text("Swipe between tabs")
+                }
+                .settingsHighlight(id: highlightID("Swipe between tabs"))
+
+                Text("Swipe two fingers left or right over the tab bar to move to the tab on that side. Swipes over the notch's content are unchanged.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
 
                 Defaults.Toggle(key: .closeGestureEnabled) {
                     Text("Close gesture")
@@ -1307,7 +1493,21 @@ struct GeneralSettings: View {
                     Text("Reverse open/close scroll gestures")
                 }
                 .settingsHighlight(id: highlightID("Reverse scroll gestures"))
+
             }
+
+            // Outside the gestures block on purpose: an arrow key is a keyboard
+            // shortcut, not a gesture, and NotchSeekKeyMonitor does not consult
+            // `enableGestures`. Nesting it there would hide the switch while the
+            // feature carried on working.
+            Defaults.Toggle(key: .arrowKeySeekEnabled) {
+                Text("Seek with arrow keys while the notch is open")
+            }
+            .settingsHighlight(id: highlightID("Arrow key seek"))
+
+            Text("Left and right seek by 10 seconds while the notch is open on the home view and Isle has keyboard focus. Arrow keys typed into other apps or text fields are never used for seeking.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         } header: {
             HStack {
                 Text("Gesture control")
@@ -1315,9 +1515,23 @@ struct GeneralSettings: View {
             }
         } footer: {
             Text("Two-finger swipe up on notch to close, two-finger swipe down on notch to open when **Open notch on hover** option is disabled")
-                .multilineTextAlignment(.trailing)
-                .foregroundStyle(.secondary)
-                .font(.caption)
+        }
+    }
+
+    private func openDestinationName(_ destination: NotchOpenDestination) -> String {
+        switch destination {
+        case .automatic: return String(localized: "Automatic")
+        case .lastUsed: return String(localized: "Remember last tab")
+        case .home: return String(localized: "Home")
+        case .shelf: return String(localized: "Shelf")
+        case .timer: return String(localized: "Timer")
+        case .stats: return String(localized: "Stats")
+        case .llmUsage: return String(localized: "Usage")
+        case .notes: return Defaults[.enableNotes] ? String(localized: "Notes") : String(localized: "Clipboard")
+        case .terminal: return String(localized: "Terminal")
+        case .codingAgents: return String(localized: "Coding Agents")
+        case .weather: return String(localized: "Weather")
+        case .messages: return String(localized: "Messages")
         }
     }
 
@@ -1336,7 +1550,46 @@ struct GeneralSettings: View {
                 Text("Open notch on hover")
             }
             .settingsHighlight(id: highlightID("Open notch on hover"))
-            Toggle("Remember last tab", isOn: $coordinator.openLastTabByDefault)
+            Picker("Open to", selection: Binding(
+                get: { coordinator.selectedOpenDestination },
+                set: { coordinator.setOpenDestination($0) }
+            )) {
+                Text("Automatic").tag(NotchOpenDestination.automatic)
+                Text("Remember last tab").tag(NotchOpenDestination.lastUsed)
+                ForEach(coordinator.availableStandardTabs, id: \.self) { destination in
+                    Text(openDestinationName(destination)).tag(destination)
+                        .disabled(!coordinator.alwaysShowTabs)
+                }
+                if coordinator.selectedOpenDestination.isFixed && !coordinator.availableStandardTabs.contains(coordinator.selectedOpenDestination) {
+                    Text("Unavailable — \(openDestinationName(coordinator.selectedOpenDestination))")
+                        .tag(coordinator.selectedOpenDestination)
+                }
+            }
+            .disabled(enableMinimalisticUI)
+            .settingsHighlight(id: highlightID("Open to"))
+            if enableMinimalisticUI {
+                Text("Minimalistic mode always opens Home.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else if !coordinator.alwaysShowTabs {
+                Text("Opening to a specific tab requires “Always show tabs” in Appearance.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Slider(value: $notchAnimationSpeed, in: 1...2, step: 0.1) {
+                HStack {
+                    Text("Notch animation speed")
+                    Spacer()
+                    Text("\(notchAnimationSpeed, specifier: "%.1f")×")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .settingsHighlight(id: highlightID("Notch animation speed"))
+            if reduceMotion {
+                Text("Animation speed applies when Reduce Motion is off.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
             if openNotchOnHover {
                 Slider(value: $minimumHoverDuration, in: 0...1, step: 0.1) {
                     HStack {
@@ -1363,6 +1616,20 @@ struct GeneralSettings: View {
             Text(externalDisplayStyle.description)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if externalDisplayStyle == .dynamicIsland {
+                Slider(value: $dynamicIslandTopMargin, in: 0...12, step: 1) {
+                    HStack {
+                        Text("Island top margin")
+                        Spacer()
+                        Text("\(Int(dynamicIslandTopMargin)) pt")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .onChange(of: dynamicIslandTopMargin) {
+                    NotificationCenter.default.post(name: Notification.Name.notchHeightChanged, object: nil)
+                }
+                .settingsHighlight(id: highlightID("Island top margin"))
+            }
             Defaults.Toggle(key: .hideNonNotchUntilHover) {
                 Text("Hide until hovered on non-notch displays")
             }
@@ -1382,6 +1649,15 @@ struct GeneralSettings: View {
             Text("Choose when the notch / Dynamic Island disappears while an app is in true fullscreen. Only native fullscreen counts — an ordinary maximized window no longer hides it.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
+            if hideNonNotchUntilHover && openNotchOnHover {
+                Defaults.Toggle(key: .openFullNotchFromHidden) {
+                    Text("Open the full notch when hovered")
+                }
+                .settingsHighlight(id: highlightID("Open the full notch when hovered"))
+                Text("Skips revealing the closed notch first.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         } header: {
             Text("Notch behavior")
         }
@@ -1401,6 +1677,9 @@ struct Charge: View {
     @Default(.fullBatteryHUDThreshold) private var fullBatteryHUDThreshold
     @Default(.lowBatteryHUDStyle) private var lowBatteryHUDStyle
     @Default(.fullBatteryHUDStyle) private var fullBatteryHUDStyle
+    @Default(.showBatteryIndicator) private var showBatteryIndicator
+    @Default(.enableMinimalisticUI) private var enableMinimalisticUI
+    @Default(.showMinimalisticBatteryIndicator) private var showMinimalisticBatteryIndicator
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.battery.highlightID(for: title)
@@ -1473,8 +1752,32 @@ struct Charge: View {
                         Text("Show power status icons")
                     }
                     .settingsHighlight(id: highlightID("Show power status icons"))
+
+                    Defaults.Toggle(key: .showBatteryPercentInside) {
+                        Text("Show battery percentage inside icon")
+                    }
+                    // Draws inside whichever battery the notch is showing, so it is
+                    // gated on there being one -- not on Minimalistic UI, which only
+                    // decides which of the two gets drawn.
+                    // Read through the observed properties, not Defaults directly:
+                    // a plain read is not a dependency, so switching the battery
+                    // indicator on left this row disabled until something else
+                    // redrew the view.
+                    .disabled(!showBatteryIndicator
+                        || (enableMinimalisticUI && !showMinimalisticBatteryIndicator))
+                    .settingsHighlight(id: highlightID("Show battery percentage inside icon"))
+
+                    if !showBatteryIndicator {
+                        Text("Turn on Show battery indicator in Battery settings to use this.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if enableMinimalisticUI && !showMinimalisticBatteryIndicator {
+                        Text("Turn on Show battery in Minimalistic UI to use this.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                 } header: {
-                    Text("Battery Information")
+                    Text("Battery information")
                 }
                 Section {
                     Defaults.Toggle(key: .showChargingBatteryHUD) {
@@ -1497,47 +1800,102 @@ struct Charge: View {
                     Text("These temporary HUDs recreate the charging, low-battery, and full-battery notch alerts.")
                 }
                 Section {
-                    VStack(alignment: .leading, spacing: 8) {
+                    Slider(value: chargingDurationBinding, in: 1...10, step: 1) {
                         HStack {
                             Text("Charging duration")
                             Spacer()
                             Text("\(chargingBatteryHUDDuration)s")
                                 .foregroundStyle(.secondary)
                         }
-                        Slider(value: chargingDurationBinding, in: 1...10, step: 1)
                     }
                     .settingsHighlight(id: highlightID("Charging duration"))
                     .disabled(!showPowerStatusNotifications || !showChargingBatteryHUD)
                     .opacity(sectionOpacity(showPowerStatusNotifications && showChargingBatteryHUD))
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    Slider(value: lowBatteryDurationBinding, in: 1...10, step: 1) {
                         HStack {
                             Text("Low battery duration")
                             Spacer()
                             Text("\(lowBatteryHUDDuration)s")
                                 .foregroundStyle(.secondary)
                         }
-                        Slider(value: lowBatteryDurationBinding, in: 1...10, step: 1)
                     }
                     .settingsHighlight(id: highlightID("Low battery duration"))
                     .disabled(!showPowerStatusNotifications || !showLowBatteryHUD)
                     .opacity(sectionOpacity(showPowerStatusNotifications && showLowBatteryHUD))
 
-                    VStack(alignment: .leading, spacing: 8) {
+                    Slider(value: fullBatteryDurationBinding, in: 1...10, step: 1) {
                         HStack {
                             Text("Full battery duration")
                             Spacer()
                             Text("\(fullBatteryHUDDuration)s")
                                 .foregroundStyle(.secondary)
                         }
-                        Slider(value: fullBatteryDurationBinding, in: 1...10, step: 1)
                     }
                     .settingsHighlight(id: highlightID("Full battery duration"))
                     .disabled(!showPowerStatusNotifications || !showFullBatteryHUD)
                     .opacity(sectionOpacity(showPowerStatusNotifications && showFullBatteryHUD))
                 } header: {
-                    Text("HUD Duration")
+                    Text("HUD duration")
                 }
+                Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        SettingsSegmentedPicker(
+                            "Low battery style",
+                            selection: $lowBatteryHUDStyle,
+                            items: Array(BatteryNotificationStyle.allCases)
+                        ) { $0.title }
+                        Text("Compact matches the charging HUD. Standard uses the expanded DynamicNotch-style card.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .settingsHighlight(id: highlightID("Low battery style"))
+
+
+                    Slider(value: lowBatteryThresholdBinding, in: 5...30, step: 1) {
+                        HStack {
+                            Text("Low battery threshold")
+                            Spacer()
+                            Text("\(lowBatteryHUDThreshold)%")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .settingsHighlight(id: highlightID("Low battery threshold"))
+                } header: {
+                    Text("Low battery")
+                }
+                .disabled(!showPowerStatusNotifications || !showLowBatteryHUD)
+                .opacity(sectionOpacity(showPowerStatusNotifications && showLowBatteryHUD))
+
+                Section {
+                    VStack(alignment: .leading, spacing: 10) {
+                        SettingsSegmentedPicker(
+                            "Full battery style",
+                            selection: $fullBatteryHUDStyle,
+                            items: Array(BatteryNotificationStyle.allCases)
+                        ) { $0.title }
+                        Text("Compact keeps the alert inline. Standard uses the taller full-charge HUD with the charging animation.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .settingsHighlight(id: highlightID("Full battery style"))
+
+
+                    Slider(value: fullBatteryThresholdBinding, in: 80...100, step: 1) {
+                        HStack {
+                            Text("Full charge threshold")
+                            Spacer()
+                            Text("\(fullBatteryHUDThreshold)%")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .settingsHighlight(id: highlightID("Full charge threshold"))
+                } header: {
+                    Text("Full battery")
+                }
+                .disabled(!showPowerStatusNotifications || !showFullBatteryHUD)
+                .opacity(sectionOpacity(showPowerStatusNotifications && showFullBatteryHUD))
+
                 Section {
                     Button {
                         batteryStatusViewModel.triggerTestHUD(kind: .charging)
@@ -1560,77 +1918,14 @@ struct Charge: View {
                     }
                     .disabled(!showPowerStatusNotifications || !showFullBatteryHUD)
                 } header: {
-                    Text("HUD Tests")
+                    Text("HUD tests")
                 } footer: {
                     Text("Runs the real notch animation on the current target display. If an external screen is using Dynamic Island mode, the battery HUD is sent there first.")
                 }
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Picker("Low battery style", selection: $lowBatteryHUDStyle) {
-                            ForEach(BatteryNotificationStyle.allCases) { style in
-                                Text(style.title)
-                                    .tag(style)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        Text("Compact matches the charging HUD. Standard uses the expanded DynamicNotch-style card.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .settingsHighlight(id: highlightID("Low battery style"))
-
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Low battery threshold")
-                            Spacer()
-                            Text("\(lowBatteryHUDThreshold)%")
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: lowBatteryThresholdBinding, in: 5...30, step: 1)
-                    }
-                    .settingsHighlight(id: highlightID("Low battery threshold"))
-                } header: {
-                    Text("Low Battery")
-                }
-                .disabled(!showPowerStatusNotifications || !showLowBatteryHUD)
-                .opacity(sectionOpacity(showPowerStatusNotifications && showLowBatteryHUD))
-
-                Section {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Picker("Full battery style", selection: $fullBatteryHUDStyle) {
-                            ForEach(BatteryNotificationStyle.allCases) { style in
-                                Text(style.title)
-                                    .tag(style)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        Text("Compact keeps the alert inline. Standard uses the taller full-charge HUD with the charging animation.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .settingsHighlight(id: highlightID("Full battery style"))
-
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Text("Full charge threshold")
-                            Spacer()
-                            Text("\(fullBatteryHUDThreshold)%")
-                                .foregroundStyle(.secondary)
-                        }
-                        Slider(value: fullBatteryThresholdBinding, in: 80...100, step: 1)
-                    }
-                    .settingsHighlight(id: highlightID("Full charge threshold"))
-                } header: {
-                    Text("Full Battery")
-                }
-                .disabled(!showPowerStatusNotifications || !showFullBatteryHUD)
-                .opacity(sectionOpacity(showPowerStatusNotifications && showFullBatteryHUD))
             } else {
                 ContentUnavailableView {
                     VStack(spacing: 16) {
-                        Image("battery.100percent.slash")
+                        Image(systemName: "battery.100percent.slash")
                             .font(.title)
                         Text("Battery settings and informations are only available on MacBooks")
                             .font(.title3)
@@ -1645,6 +1940,7 @@ struct Charge: View {
 struct Downloads: View {
     @Default(.selectedDownloadIndicatorStyle) var selectedDownloadIndicatorStyle
     @Default(.selectedDownloadIconStyle) var selectedDownloadIconStyle
+    @Default(.enableDownloadListener) var enableDownloadListener
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.downloads.highlightID(for: title)
@@ -1660,13 +1956,15 @@ struct Downloads: View {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Download indicator style")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white)
+                        // .white is invisible against a light Settings window;
+                        // the label follows the appearance like every other one.
+                        .foregroundStyle(enableDownloadListener ? Color.primary : Color.secondary)
 
                     HStack(spacing: 16) {
                         DownloadStyleButton(
                             style: .progress,
                             isSelected: selectedDownloadIndicatorStyle == .progress,
-                            disabled: !Defaults[.enableDownloadListener]
+                            disabled: !enableDownloadListener
                         ) {
                             selectedDownloadIndicatorStyle = .progress
                         }
@@ -1674,17 +1972,33 @@ struct Downloads: View {
                         DownloadStyleButton(
                             style: .circle,
                             isSelected: selectedDownloadIndicatorStyle == .circle,
-                            disabled: !Defaults[.enableDownloadListener]
+                            disabled: !enableDownloadListener
                         ) {
                             selectedDownloadIndicatorStyle = .circle
                         }
                     }
+
+                    Text("A bar that fills as the download runs, or a ring around the notch's corner.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
                 }
                 .settingsHighlight(id: highlightID("Download indicator style"))
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Defaults.Toggle(key: .showDownloadSpeed) {
+                        Text("Show download speed")
+                    }
+                    .disabled(!enableDownloadListener)
+
+                    Text("Adds the current rate beside the indicator, measured from how fast the files in your Downloads folder are growing.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+                .settingsHighlight(id: highlightID("Show download speed"))
             } header: {
-                Text("Download Detection")
+                Text("Download detection")
             } footer: {
-                Text("Monitor your Downloads folder for Chromium-style downloads (.crdownload files) and show a live activity in the Dynamic Island while downloads are in progress.")
+                Text("Shows a live activity in the Dynamic Island while a file is downloading. Works with Safari, Firefox, and Chrome and the browsers built on it — Edge, Brave, Arc, Vivaldi and Opera. Only your Downloads folder is watched, so a file saved anywhere else will not appear.")
             }
         }
         .navigationTitle("Downloads")
@@ -1726,7 +2040,7 @@ struct Downloads: View {
                     }
                 }
 
-                Text(style.rawValue)
+                Text(style.localizedName)
                     .font(.caption)
                     .fontWeight(.medium)
                     .lineLimit(2)
@@ -1824,6 +2138,52 @@ final class HUDPreviewViewModel: ObservableObject {
     }
 }
 
+/// Disables a control while the selected external display app is the one actually
+/// handling those keys.
+///
+/// Ownership is not the integration toggle on its own. `resolvedControlFlags()`
+/// hands the keys over only while integration is enabled *and* the provider is
+/// running, so quitting the provider gives them back to Atoll -- and a control
+/// gated on the toggle alone stays greyed out over a setting that has started
+/// working again.
+///
+/// A modifier rather than a computed property per view: it carries the
+/// observation of both providers with it, so a control re-enables the moment the
+/// provider quits without every settings view having to observe them itself.
+private struct ExternalKeyOwnershipModifier: ViewModifier {
+    @Default(.enableThirdPartyDDCIntegration) private var integrationEnabled
+    @Default(.thirdPartyDDCProvider) private var provider
+    @ObservedObject private var betterDisplayManager = BetterDisplayManager.shared
+    @ObservedObject private var lunarManager = LunarManager.shared
+
+    let message: String
+
+    private var providerRunning: Bool {
+        switch provider {
+        case .betterDisplay: return betterDisplayManager.isRunning
+        case .lunar: return lunarManager.isRunning
+        }
+    }
+
+    private var externalOwnsKeys: Bool {
+        integrationEnabled && providerRunning
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .disabled(externalOwnsKeys)
+            .help(externalOwnsKeys ? message : "")
+    }
+}
+
+extension View {
+    /// Greys this control out while the running external display app owns the
+    /// keys it configures.
+    func disabledWhileExternalAppOwnsKeys(_ message: String) -> some View {
+        modifier(ExternalKeyOwnershipModifier(message: message))
+    }
+}
+
 private struct HUDAndOSDSettingsView: View {
     @State private var selectedTab: Tab = {
         if Defaults[.enableSystemHUD] { return .hud }
@@ -1893,8 +2253,7 @@ private struct HUDAndOSDSettingsView: View {
         )
     }
 
-    var body: some View {
-        VStack(spacing: 20) {
+    private var hudVariantCards: some View {
             HStack(spacing: 16) {
                 HUDSelectionCard(
                     title: String(localized: "Dynamic Island"),
@@ -2049,7 +2408,24 @@ private struct HUDAndOSDSettingsView: View {
                     .frame(width: 44, height: 44)
                 }
             }
-            .padding(.top, 8)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                // Four fixed-width cards ask for about 490pt. In a grouped
+                // Form that is a hard minimum, so on a narrower window the
+                // whole settings pane was pushed wider to satisfy it and the
+                // content overflowed sideways. It scrolls instead when it
+                // does not fit, and lays out as a row whenever it does.
+                ViewThatFits(in: .horizontal) {
+                    hudVariantCards
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        hudVariantCards
+                    }
+                }
+                .padding(.top, 8)
+            }
 
             switch selectedTab {
             case .hud:
@@ -2075,7 +2451,7 @@ private struct HUDAndOSDSettingsView: View {
                     .padding()
                 }
             case .vertical:
-                Form {
+                Group {
                     if !accessibilityPermission.isAuthorized && !enableThirdPartyDDCIntegration {
                         Section {
                             SettingsPermissionCallout(
@@ -2085,7 +2461,8 @@ private struct HUDAndOSDSettingsView: View {
                                 },
                                 openSettingsAction: {
                                     accessibilityPermission.openSystemSettings()
-                                }
+                                },
+                                footnote: SettingsPermissionCallout.accessibilityStaleEntryHint
                             )
                         } header: {
                             Text("Accessibility")
@@ -2097,8 +2474,7 @@ private struct HUDAndOSDSettingsView: View {
                             Toggle("Volume HUD", isOn: $enableVolumeHUD)
                             Toggle("Brightness HUD", isOn: $enableBrightnessHUD)
                             Toggle("Keyboard Backlight HUD", isOn: $enableKeyboardBacklightHUD)
-                                .disabled(enableThirdPartyDDCIntegration)
-                                .help(enableThirdPartyDDCIntegration ? "Disabled while external display integration is active — brightness keys are handled by the external app." : "")
+                                .disabledWhileExternalAppOwnsKeys("Disabled while the external display app is running \u{2014} that app owns the keyboard backlight keys.")
                         } header: {
                             Text("Controls")
                         } footer: {
@@ -2114,18 +2490,17 @@ private struct HUDAndOSDSettingsView: View {
                         Toggle("Interactive (Drag to Change)", isOn: $verticalHUDInteractive)
                         Picker("Material", selection: $verticalHUDMaterial) {
                             ForEach(availableVerticalMaterials, id: \.self) { material in
-                                Text(material.rawValue).tag(material)
+                                Text(LocalizedStringKey(material.rawValue)).tag(material)
                             }
                         }
 
                         if verticalHUDMaterial == .liquid {
                             if #available(macOS 26.0, *) {
-                                Picker("Glass mode", selection: $verticalHUDLiquidGlassCustomizationMode) {
-                                    ForEach(LockScreenGlassCustomizationMode.allCases) { mode in
-                                        Text(mode.rawValue).tag(mode)
-                                    }
-                                }
-                                .pickerStyle(.segmented)
+                                SettingsSegmentedPicker(
+                                    "Glass mode",
+                                    selection: $verticalHUDLiquidGlassCustomizationMode,
+                                    items: Array(LockScreenGlassCustomizationMode.allCases)
+                                ) { $0.localizedName }
 
                                 if verticalHUDLiquidGlassCustomizationMode == .customLiquid {
                                     VStack(alignment: .leading, spacing: 6) {
@@ -2154,7 +2529,7 @@ private struct HUDAndOSDSettingsView: View {
                             }
                         }
                     } header: {
-                        Text("Behavior & Style")
+                        Text("Behavior & style")
                     }
 
                     Section {
@@ -2164,9 +2539,8 @@ private struct HUDAndOSDSettingsView: View {
                         }
                         .pickerStyle(.menu)
 
-                        VStack(alignment: .leading) {
+                        Slider(value: $verticalHUDPadding, in: 0...100, step: 4) {
                             Text("Screen Padding: \(Int(verticalHUDPadding))px")
-                            Slider(value: $verticalHUDPadding, in: 0...100, step: 4)
                         }
                     } header: {
                         Text("Position")
@@ -2177,13 +2551,11 @@ private struct HUDAndOSDSettingsView: View {
                     }
 
                     Section {
-                        VStack(alignment: .leading) {
+                        Slider(value: $verticalHUDWidth, in: 24...80, step: 2) {
                             Text("Width: \(Int(verticalHUDWidth))px")
-                            Slider(value: $verticalHUDWidth, in: 24...80, step: 2)
                         }
-                        VStack(alignment: .leading) {
+                        Slider(value: $verticalHUDHeight, in: 100...500, step: 10) {
                             Text("Height: \(Int(verticalHUDHeight))px")
-                            Slider(value: $verticalHUDHeight, in: 100...500, step: 10)
                         }
                         Button("Reset to Default") {
                             verticalHUDWidth = 36
@@ -2196,7 +2568,7 @@ private struct HUDAndOSDSettingsView: View {
                 }
 
             case .circular:
-                Form {
+                Group {
                     if !accessibilityPermission.isAuthorized && !enableThirdPartyDDCIntegration {
                         Section {
                             SettingsPermissionCallout(
@@ -2206,7 +2578,8 @@ private struct HUDAndOSDSettingsView: View {
                                 },
                                 openSettingsAction: {
                                     accessibilityPermission.openSystemSettings()
-                                }
+                                },
+                                footnote: SettingsPermissionCallout.accessibilityStaleEntryHint
                             )
                         } header: {
                             Text("Accessibility")
@@ -2218,8 +2591,7 @@ private struct HUDAndOSDSettingsView: View {
                             Toggle("Volume HUD", isOn: $enableVolumeHUD)
                             Toggle("Brightness HUD", isOn: $enableBrightnessHUD)
                             Toggle("Keyboard Backlight HUD", isOn: $enableKeyboardBacklightHUD)
-                                .disabled(enableThirdPartyDDCIntegration)
-                                .help(enableThirdPartyDDCIntegration ? "Disabled while external display integration is active — brightness keys are handled by the external app." : "")
+                                .disabledWhileExternalAppOwnsKeys("Disabled while the external display app is running \u{2014} that app owns the keyboard backlight keys.")
                         } header: {
                             Text("Controls")
                         } footer: {
@@ -2245,13 +2617,11 @@ private struct HUDAndOSDSettingsView: View {
                     }
 
                     Section {
-                        VStack(alignment: .leading) {
+                        Slider(value: $circularHUDSize, in: 40...200, step: 5) {
                             Text("Size: \(Int(circularHUDSize))px")
-                            Slider(value: $circularHUDSize, in: 40...200, step: 5)
                         }
-                        VStack(alignment: .leading) {
+                        Slider(value: $circularHUDStrokeWidth, in: 2...16, step: 1) {
                             Text("Line Width: \(Int(circularHUDStrokeWidth))px")
-                            Slider(value: $circularHUDStrokeWidth, in: 2...16, step: 1)
                         }
                         Button("Reset to Default") {
                             circularHUDSize = 65
@@ -2266,10 +2636,9 @@ private struct HUDAndOSDSettingsView: View {
             // Third-party display integrations (shared across all HUD variants)
             ExternalDisplayIntegrationsSection()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(paneBackgroundColor)
         .navigationTitle("Controls")
         .onAppear {
+            accessibilityPermission.refreshStatus()
             if #unavailable(macOS 26.0), verticalHUDMaterial == .liquid {
                 verticalHUDMaterial = .frosted
                 verticalHUDLiquidGlassCustomizationMode = .standard
@@ -2295,15 +2664,40 @@ private struct ExternalDisplayIntegrationsSection: View {
         SettingsTab.hudAndOSD.highlightID(for: title)
     }
 
+    /// Whether the selected DDC provider is actually running.
+    ///
+    /// The one place that answers this. Ownership of the keys and everything the
+    /// section says about the provider's state are read from here, so the
+    /// controls and the status beside them cannot disagree about whether the
+    /// provider is up.
+    private var ddcProviderRunning: Bool {
+        switch thirdPartyDDCProvider {
+        case .betterDisplay: return betterDisplayManager.isRunning
+        case .lunar: return lunarManager.isRunning
+        }
+    }
+
+    /// Mirrors `SystemHUDManager.resolvedControlFlags()`: ownership only transfers
+    /// while integration is enabled *and* the provider is running. When the
+    /// provider is quit, Atoll handles the keys again and the saved step sizes
+    /// apply, so the controls have to come back with it.
+    private var externalOwnsBrightness: Bool {
+        enableThirdPartyDDCIntegration && ddcProviderRunning
+    }
+
+    private var externalOwnsVolume: Bool {
+        externalOwnsBrightness && enableExternalVolumeControlListener
+    }
+
     private var providerStatusText: String {
         switch thirdPartyDDCProvider {
         case .betterDisplay:
-            if betterDisplayManager.isRunning { return "Running" }
+            if ddcProviderRunning { return "Running" }
             if betterDisplayManager.isDetected { return "Not running" }
             return "Not detected"
         case .lunar:
             if lunarManager.isConnected { return "Connected" }
-            if lunarManager.isRunning { return "Running" }
+            if ddcProviderRunning { return "Running" }
             if lunarManager.isDetected { return "Not running" }
             return "Not detected"
         }
@@ -2312,12 +2706,12 @@ private struct ExternalDisplayIntegrationsSection: View {
     private var providerStatusColor: Color {
         switch thirdPartyDDCProvider {
         case .betterDisplay:
-            if betterDisplayManager.isRunning { return .green }
+            if ddcProviderRunning { return .green }
             if betterDisplayManager.isDetected { return .orange }
             return .secondary
         case .lunar:
             if lunarManager.isConnected { return .green }
-            if lunarManager.isRunning { return .orange }
+            if ddcProviderRunning { return .orange }
             if lunarManager.isDetected { return .orange }
             return .secondary
         }
@@ -2329,7 +2723,7 @@ private struct ExternalDisplayIntegrationsSection: View {
             if !betterDisplayManager.isDetected {
                 return "Install [BetterDisplay](https://betterdisplay.pro) to control external display brightness (and optional volume) through Isle's HUD."
             }
-            if !betterDisplayManager.isRunning {
+            if !ddcProviderRunning {
                 return "BetterDisplay is installed but not currently running. Launch BetterDisplay to enable integration."
             }
             return "BetterDisplay OSD events will be routed through Isle's active HUD style. Brightness is always routed; volume is routed when external volume control listener is enabled below. Make sure BetterDisplay's OSD integration is enabled in Settings › Application › Integration."
@@ -2337,7 +2731,7 @@ private struct ExternalDisplayIntegrationsSection: View {
             if !lunarManager.isDetected {
                 return "Install [Lunar](https://lunar.fyi) to control external display brightness, contrast, and optional volume through Isle's HUD via DDC."
             }
-            if !lunarManager.isRunning {
+            if !ddcProviderRunning {
                 return "Lunar is installed but not currently running. Launch Lunar to enable integration."
             }
             if lunarManager.isConnected {
@@ -2357,7 +2751,7 @@ private struct ExternalDisplayIntegrationsSection: View {
     }
 
     var body: some View {
-        Form {
+        Group {
             Section {
                 Stepper(value: $volumeStepPercent, in: 1...25) {
                     HStack {
@@ -2369,7 +2763,8 @@ private struct ExternalDisplayIntegrationsSection: View {
                     }
                 }
                 .settingsHighlight(id: highlightID("Volume step"))
-                .disabled(enableExternalVolumeControlListener)
+                .disabled(externalOwnsVolume)
+                .help(externalOwnsVolume ? "Disabled while \"Enable external volume control listener\" is on in External Display Integrations \u{2014} that app owns the volume keys." : "")
 
                 Stepper(value: $volumeFineStepPercent, in: 1...25) {
                     HStack {
@@ -2381,9 +2776,10 @@ private struct ExternalDisplayIntegrationsSection: View {
                     }
                 }
                 .settingsHighlight(id: highlightID("Volume fine step"))
-                .disabled(enableExternalVolumeControlListener)
+                .disabled(externalOwnsVolume)
+                .help(externalOwnsVolume ? "Disabled while \"Enable external volume control listener\" is on in External Display Integrations \u{2014} that app owns the volume keys." : "")
 
-                if enableExternalVolumeControlListener {
+                if externalOwnsVolume {
                     Text("Disabled while external display volume integration is active.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -2399,7 +2795,8 @@ private struct ExternalDisplayIntegrationsSection: View {
                     }
                 }
                 .settingsHighlight(id: highlightID("Brightness step"))
-                .disabled(enableThirdPartyDDCIntegration)
+                .disabled(externalOwnsBrightness)
+                .help(externalOwnsBrightness ? "Disabled while external display integration is on \u{2014} that app owns the brightness keys." : "")
 
                 Stepper(value: $brightnessFineStepPercent, in: 1...25) {
                     HStack {
@@ -2411,9 +2808,10 @@ private struct ExternalDisplayIntegrationsSection: View {
                     }
                 }
                 .settingsHighlight(id: highlightID("Brightness fine step"))
-                .disabled(enableThirdPartyDDCIntegration)
+                .disabled(externalOwnsBrightness)
+                .help(externalOwnsBrightness ? "Disabled while external display integration is on \u{2014} that app owns the brightness keys." : "")
 
-                if enableThirdPartyDDCIntegration {
+                if externalOwnsBrightness {
                     Text("Disabled while external display brightness integration is active.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -2451,15 +2849,13 @@ private struct ExternalDisplayIntegrationsSection: View {
 
                     Text(
                         enableExternalVolumeControlListener
-                        ? "Isle's built-in volume key interception is disabled while external volume listening is on. Volume HUD/OSD will follow \(thirdPartyDDCProvider.displayName) payloads."
+                        ? "While sound plays through a display, the volume keys are left to \(thirdPartyDDCProvider.displayName) and Isle shows its volume events. With built-in speakers or Bluetooth audio, Isle handles the volume keys itself."
                         : "Isle keeps native volume key interception. External provider volume payloads are ignored while this is off."
                     )
                     .font(.caption)
                     .foregroundStyle(.secondary)
 
-                    HStack {
-                        Text("Status")
-                        Spacer()
+                    LabeledContent("Status") {
                         Text(providerStatusText)
                             .font(.caption)
                             .foregroundStyle(providerStatusColor)
@@ -2481,6 +2877,8 @@ private struct ExternalDisplayIntegrationsSection: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+            } header: {
+                Text("External display integrations")
             } footer: {
                 if enableThirdPartyDDCIntegration {
                     Text("Isle always listens to selected-provider brightness events, and listens to provider volume events only when external volume listener is enabled.")
@@ -2548,6 +2946,7 @@ private struct HUDSelectionCard<Preview: View>: View {
 private struct DevicesSettingsView: View {
     @Default(.progressBarStyle) var progressBarStyle
     @Default(.useBluetoothHUD3DIcon) private var useBluetoothHUD3DIcon
+    @Default(.enablePerAppVolume) private var enablePerAppVolume
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.devices.highlightID(for: title)
@@ -2559,6 +2958,29 @@ private struct DevicesSettingsView: View {
 
     var body: some View {
         Form {
+            Section {
+                Defaults.Toggle(key: .enablePerAppVolume) {
+                    Text("Enable per-app volume")
+                }
+                .settingsHighlight(id: highlightID("Enable per-app volume"))
+
+                Defaults.Toggle(key: .showPerAppVolumeIcon) {
+                    Text("Show app volume icon in the notch")
+                }
+                .disabled(!enablePerAppVolume)
+                .settingsHighlight(id: highlightID("Show app volume icon in the notch"))
+
+                Button("Reset all app volumes") {
+                    PerAppVolumeManager.shared.resetAll()
+                }
+                .disabled(!enablePerAppVolume)
+                .settingsHighlight(id: highlightID("Reset all app volumes"))
+            } header: {
+                Text("App volume")
+            } footer: {
+                Text("Gives each app its own volume and mute, independent of the system volume. macOS will ask for audio recording permission the first time an app's level is changed: routing an app's audio through Isle is the only way it can be adjusted, and nothing is ever recorded or written to disk. Apps left at 100% and unmuted keep their normal, untouched path to the speakers.")
+            }
+
             Section {
                 Defaults.Toggle(key: .showBluetoothDeviceConnections) {
                     Text("Show Bluetooth device connections")
@@ -2576,6 +2998,11 @@ private struct DevicesSettingsView: View {
                     Text("Scroll device name in HUD")
                 }
                 .settingsHighlight(id: highlightID("Scroll device name in HUD"))
+                Defaults.Toggle(key: .showAirPodsListeningModeChanges) {
+                    Text("Show AirPods listening mode changes")
+                }
+                .help("Reads the system log while AirPods are connected, so macOS may ask for Developer Tools access.")
+                .settingsHighlight(id: highlightID("Show AirPods listening mode changes"))
                 VStack(alignment: .leading, spacing: 12) {
                     Text("HUD icon style")
                         .font(.system(size: 13, weight: .semibold))
@@ -2600,7 +3027,7 @@ private struct DevicesSettingsView: View {
                 }
                 .settingsHighlight(id: highlightID("Use 3D Bluetooth HUD icon"))
             } header: {
-                Text("Bluetooth Audio Devices")
+                Text("Bluetooth audio devices")
             } footer: {
                 Text("Displays a HUD notification when Bluetooth audio devices (headphones, AirPods, speakers) connect, showing device name and battery level.")
                     .foregroundStyle(.secondary)
@@ -2614,7 +3041,7 @@ private struct DevicesSettingsView: View {
                 .disabled(colorCodingDisabled)
                 .settingsHighlight(id: highlightID("Color-coded battery display"))
             } header: {
-                Text("Battery Indicator Styling")
+                Text("Battery indicator styling")
             } footer: {
                 if progressBarStyle == .segmented {
                     Text("Color-coded fills are unavailable in Segmented mode. Switch to Hierarchical or Gradient inside Controls › Dynamic Island to adjust advanced options.")
@@ -2661,13 +3088,14 @@ struct HUD: View {
     }
 
     var body: some View {
-        Form {
+        Group {
             if !hasAccessibilityPermission && !enableThirdPartyDDCIntegration {
                 Section {
                     SettingsPermissionCallout(
                         message: "Accessibility permission lets Dynamic Island replace the native volume, brightness, and keyboard HUDs.",
                         requestAction: { accessibilityPermission.requestAuthorizationPrompt() },
-                        openSettingsAction: { accessibilityPermission.openSystemSettings() }
+                        openSettingsAction: { accessibilityPermission.openSystemSettings() },
+                        footnote: SettingsPermissionCallout.accessibilityStaleEntryHint
                     )
                 } header: {
                     Text("Accessibility")
@@ -2681,8 +3109,7 @@ struct HUD: View {
                     Toggle("Volume HUD", isOn: $enableVolumeHUD)
                     Toggle("Brightness HUD", isOn: $enableBrightnessHUD)
                     Toggle("Keyboard Backlight HUD", isOn: $enableKeyboardBacklightHUD)
-                        .disabled(enableThirdPartyDDCIntegration)
-                        .help(enableThirdPartyDDCIntegration ? "Disabled while external display integration is active \u{2014} brightness keys are handled by the external app." : "")
+                        .disabledWhileExternalAppOwnsKeys("Disabled while the external display app is running \u{2014} that app owns the keyboard backlight keys.")
                 } header: {
                     Text("Controls")
                 } footer: {
@@ -2704,42 +3131,6 @@ struct HUD: View {
                 Text("Requires Accessibility permission so Dynamic Island can intercept the hardware volume keys.")
                     .foregroundStyle(.secondary)
                     .font(.caption)
-            }
-
-            Section {
-                Defaults.Toggle(key: .useColorCodedVolumeDisplay) {
-                    Text("Color-coded volume display")
-                }
-                .disabled(colorCodingDisabled)
-                .settingsHighlight(id: highlightID("Color-coded volume display"))
-
-                if !colorCodingDisabled && (Defaults[.useColorCodedBatteryDisplay] || Defaults[.useColorCodedVolumeDisplay]) {
-                    Defaults.Toggle(key: .useSmoothColorGradient) {
-                        Text("Smooth color transitions")
-                    }
-                    .settingsHighlight(id: highlightID("Smooth color transitions"))
-                }
-
-                Defaults.Toggle(key: .showProgressPercentages) {
-                    Text("Show percentages beside progress bars")
-                }
-                .settingsHighlight(id: highlightID("Show percentages beside progress bars"))
-            } header: {
-                Text("Dynamic Island Progress Bars")
-            } footer: {
-                if colorCodingDisabled {
-                    Text("Color-coded fills and smooth gradients are unavailable in Segmented mode. Switch to Hierarchical or Gradient to adjust these options.")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                } else if Defaults[.useSmoothColorGradient] {
-                    Text("Smooth transitions blend Green (0–60%), Yellow (60–85%), and Red (85–100%) through the entire fill.")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                } else {
-                    Text("Discrete transitions snap between Green (0–60%), Yellow (60–85%), and Red (85–100%).")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                }
             }
 
             Section {
@@ -2780,6 +3171,43 @@ struct HUD: View {
                     Text("Appearance")
                 }
             }
+
+            Section {
+                Defaults.Toggle(key: .useColorCodedVolumeDisplay) {
+                    Text("Color-coded volume display")
+                }
+                .disabled(colorCodingDisabled)
+                .settingsHighlight(id: highlightID("Color-coded volume display"))
+
+                if !colorCodingDisabled && (Defaults[.useColorCodedBatteryDisplay] || Defaults[.useColorCodedVolumeDisplay]) {
+                    Defaults.Toggle(key: .useSmoothColorGradient) {
+                        Text("Smooth color transitions")
+                    }
+                    .settingsHighlight(id: highlightID("Smooth color transitions"))
+                }
+
+                Defaults.Toggle(key: .showProgressPercentages) {
+                    Text("Show percentages beside progress bars")
+                }
+                .settingsHighlight(id: highlightID("Show percentages beside progress bars"))
+            } header: {
+                Text("Dynamic Island progress bars")
+            } footer: {
+                if colorCodingDisabled {
+                    Text("Color-coded fills and smooth gradients are unavailable in Segmented mode. Switch to Hierarchical or Gradient to adjust these options.")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                } else if Defaults[.useSmoothColorGradient] {
+                    Text("Smooth transitions blend Green (0–60%), Yellow (60–85%), and Red (85–100%) through the entire fill.")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                } else {
+                    Text("Discrete transitions snap between Green (0–60%), Yellow (60–85%), and Red (85–100%).")
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                }
+            }
+
         }
         .navigationTitle("Controls")
         .onAppear {
@@ -2793,6 +3221,179 @@ struct HUD: View {
     }
 }
 
+private struct MusicSourceSelector: View {
+    @Binding var selection: MediaControllerType
+    let controllers: [MediaControllerType]
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(spacing: 12) {
+                    ForEach(controllers) { controller in
+                        MusicSourceCard(
+                            controller: controller,
+                            isSelected: selection == controller
+                        ) {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                selection = controller
+                            }
+                        }
+                        .id(controller)
+                    }
+                }
+                .padding(.horizontal, 2)
+                .padding(.vertical, 3)
+            }
+            .onAppear {
+                proxy.scrollTo(selection, anchor: .center)
+            }
+            .onChange(of: selection) { _, controller in
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    proxy.scrollTo(controller, anchor: .center)
+                }
+            }
+        }
+        .frame(height: 112)
+    }
+}
+
+private struct MusicSourceCard: View {
+    let controller: MediaControllerType
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 9) {
+                // Every source shows the app's own icon, so the row does not
+                // mix real icons for the apps we happen to ship a logo for
+                // with flat brand marks for the rest. The bundled logo is the
+                // fallback for when the app is not installed, which is better
+                // than the generic symbol that used to stand in there.
+                AppIconImage(
+                    bundleIdentifiers: controller.applicationBundleIdentifiers,
+                    assetFallback: controller.officialLogoAssetName,
+                    symbolFallback: controller.fallbackSymbol,
+                    symbolColor: controller.fallbackColor,
+                    size: 42
+                )
+                .font(.system(size: 24, weight: .semibold))
+                .frame(width: 42, height: 42)
+
+                Text(controller.localizedName)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(width: 112, height: 92)
+            .background {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(backgroundColor)
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(borderColor, lineWidth: isSelected ? 2.5 : 1)
+            }
+            .scaleEffect(isHovering && !isSelected ? 1.015 : 1)
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.15)) {
+                isHovering = hovering
+            }
+        }
+        .accessibilityLabel(controller.localizedName)
+    }
+
+    private var backgroundColor: Color {
+        if isSelected {
+            return Color.accentColor.opacity(0.16)
+        }
+        if isHovering {
+            return Color(nsColor: .controlBackgroundColor).opacity(0.92)
+        }
+        return Color(nsColor: .controlBackgroundColor).opacity(0.7)
+    }
+
+    private var borderColor: Color {
+        if isSelected {
+            return .accentColor
+        }
+        return Color(nsColor: .separatorColor).opacity(isHovering ? 0.8 : 0.45)
+    }
+}
+
+private extension MediaControllerType {
+    var officialLogoAssetName: String? {
+        switch self {
+        case .youtubeMusic: return "YouTubeMusicLogo"
+        case .amazonMusic: return "AmazonMusicLogo"
+        case .tidal: return "TidalLogo"
+        case .cider: return "CiderLogo"
+        default: return nil
+        }
+    }
+
+    var applicationBundleIdentifiers: [String] {
+        switch self {
+        case .nowPlaying:
+            return []
+        case .appleMusic:
+            return ["com.apple.Music"]
+        case .spotify:
+            return ["com.spotify.client"]
+        case .youtubeMusic:
+            return ["com.github.th-ch.youtube-music"]
+        case .amazonMusic:
+            return ["com.amazon.music"]
+        case .podcasts:
+            return [PodcastsController.bundleIdentifier]
+        case .netEaseCloudMusic:
+            return [NetEaseCloudMusicController.bundleIdentifier]
+        case .qqMusic:
+            return [QQMusicController.bundleIdentifier]
+        case .tidal:
+            return [TidalController.bundleIdentifier]
+        case .cider:
+            return ["sh.cider.genten.mac"]
+        }
+    }
+
+    var fallbackSymbol: String {
+        switch self {
+        case .nowPlaying: return "waveform"
+        case .appleMusic: return "music.note"
+        case .spotify: return "dot.radiowaves.left.and.right"
+        case .youtubeMusic: return "play.rectangle.fill"
+        case .amazonMusic: return "music.note.list"
+        case .podcasts: return "antenna.radiowaves.left.and.right"
+        case .netEaseCloudMusic: return "music.quarternote.3"
+        case .qqMusic: return "music.mic"
+        case .tidal: return "waveform.path"
+        case .cider: return "cup.and.saucer.fill"
+        }
+    }
+
+    var fallbackColor: Color {
+        switch self {
+        case .nowPlaying: return .accentColor
+        case .appleMusic: return .pink
+        case .spotify: return .green
+        case .youtubeMusic: return .red
+        case .amazonMusic: return .cyan
+        case .podcasts: return .purple
+        case .netEaseCloudMusic: return .red
+        case .qqMusic: return .green
+        case .tidal: return .primary
+        case .cider: return .orange
+        }
+    }
+}
+
 struct Media: View {
     @Default(.waitInterval) var waitInterval
     @Default(.mediaController) var mediaController
@@ -2801,6 +3402,7 @@ struct Media: View {
     @Default(.sneakPeekStyles) var sneakPeekStyles
     @Default(.enableMinimalisticUI) var enableMinimalisticUI
     @Default(.showShuffleAndRepeat) private var showShuffleAndRepeat
+    @Default(.showMediaOutputControl) private var showMediaOutputControl
     @Default(.musicSkipBehavior) private var musicSkipBehavior
     @Default(.musicControlWindowEnabled) private var musicControlWindowEnabled
     @Default(.enableLockScreenMediaWidget) private var enableLockScreenMediaWidget
@@ -2811,6 +3413,16 @@ struct Media: View {
     @Default(.lockScreenMusicFullscreenArtworkEnabled) private var lockScreenMusicFullscreenArtworkEnabled
     @Default(.showStandardMediaControls) private var showStandardMediaControls
     @Default(.autoHideInactiveNotchMediaPlayer) private var autoHideInactiveNotchMediaPlayer
+    @Default(.showCalendar) private var showCalendar
+    @Default(.enableLyrics) private var enableLyrics
+    @Default(.pinLyricsWhenClosed) private var pinLyricsWhenClosed
+    @Default(.pinnedLyricContext) private var pinnedLyricContext
+    @Default(.lyricHighlightStyle) private var lyricHighlightStyle
+    @Default(.lyricsPanelWidth) private var lyricsPanelWidth
+    @Default(.lyricsPanelOffset) private var lyricsPanelOffset
+    @Default(.visualizerBarCount) private var visualizerBarCount
+    @Default(.enableWaveformScrubber) private var enableWaveformScrubber
+    @Default(.colorExtractionMode) private var colorExtractionMode
     @Default(.parallaxEffectIntensity) private var parallaxEffectIntensity
 
     
@@ -2831,10 +3443,19 @@ struct Media: View {
     var body: some View {
         Form {
             Section {
-                Picker("Music Source", selection: $mediaController) {
-                    ForEach(availableMediaControllers) { controller in
-                        Text(controller.rawValue).tag(controller)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 6) {
+                        Text("Music Source")
+                            .font(.system(size: 13, weight: .semibold))
+                        MediaSourceCapabilitiesButton(controllers: availableMediaControllers)
+                        Spacer()
+                        ScrollHintIndicator()
                     }
+
+                    MusicSourceSelector(
+                        selection: $mediaController,
+                        controllers: availableMediaControllers
+                    )
                 }
                 .onChange(of: mediaController) { _, _ in
                     NotificationCenter.default.post(
@@ -2844,29 +3465,36 @@ struct Media: View {
                 }
                 .settingsHighlight(id: highlightID("Music Source"))
             } header: {
-                Text("Media Source")
+                Text("Media source")
             } footer: {
-                if MusicManager.shared.isNowPlayingDeprecated {
-                    HStack {
-                        Text("YouTube Music requires this third-party app to be installed: ")
-                            .foregroundStyle(.secondary)
-                            .font(.caption)
-                        Link("https://github.com/th-ch/youtube-music", destination: URL(string: "https://github.com/th-ch/youtube-music")!)
-                            .font(.caption)
-                            .foregroundColor(.blue) // Ensures it's visibly a link
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if MusicManager.shared.isNowPlayingDeprecated {
+                        HStack {
+                            Text("YouTube Music requires this third-party app to be installed: ")
+                                .foregroundStyle(.secondary)
+                                .font(.caption)
+                            Link("https://github.com/th-ch/youtube-music", destination: URL(string: "https://github.com/th-ch/youtube-music")!)
+                                .font(.caption)
+                                .foregroundColor(.blue) // Ensures it's visibly a link
+                        }
+                    } else {
                         Text(String(localized: "'Now Playing' was the only option on previous versions and works with all media apps."))
-                        Text(String(localized: "Uses macOS Now Playing when the Amazon Music app is the active media source. Playback controls follow the system Now Playing target. Scrubbing the timeline may not work if the Amazon Music app does not support remote seek."))
                     }
-                    .foregroundStyle(.secondary)
-                    .font(.caption)
+                    if mediaController == .amazonMusic || mediaController == .netEaseCloudMusic || mediaController == .qqMusic || mediaController == .tidal || mediaController == .cider {
+                        Text(mediaController.description)
+                    }
                 }
+                .foregroundStyle(.secondary)
+                .font(.caption)
             }
 
             if mediaController == .spotify {
                 SpotifyAuthSettingsSection()
+                SpotifyLikeButtonSettingsSection()
+            }
+
+            if mediaController == .cider {
+                CiderFavoritingSettingsSection()
             }
 
             Section {
@@ -2896,7 +3524,7 @@ struct Media: View {
                         .foregroundStyle(.secondary)
                 }
             } header: {
-                Text("Dynamic Island Visibility")
+                Text("Dynamic Island visibility")
             }
             Section {
                 Defaults.Toggle(key: .showShuffleAndRepeat) {
@@ -2910,7 +3538,7 @@ struct Media: View {
                         Text("Show \"Change Media Output\" control")
                     }
                     .settingsHighlight(id: highlightID("Show Change Media Output control"))
-                    .help("Adds the AirPlay/route picker button back to the customizable controls palette.")
+                    .help("Adds the AirPlay/route picker button back to the customizable controls palette. The lock screen panel also uses this button for its volume slider, so turning it off leaves that panel with no volume control.")
                     MusicSlotConfigurationView()
                 } else {
                     Text("Turn on customizable controls to rearrange media buttons.")
@@ -2922,31 +3550,23 @@ struct Media: View {
                 Text("Media controls")
             }
 
-            Section(header: Text("Lock Screen Media")) {
-                Defaults.Toggle(key: .lockScreenMusicAlbumParallaxEnabled) {
-                    Text("Enable album art parallax")
-                }
-                .settingsHighlight(id: highlightID("Enable album art parallax"))
-                Text("Applies the notch-style parallax effect to the lock screen media widget album art.")
+            Section {
+                SettingsSegmentedPicker(
+                    "Skip buttons",
+                    selection: $musicSkipBehavior,
+                    items: Array(MusicSkipBehavior.allCases)
+                ) { $0.displayName }
+                .settingsHighlight(id: highlightID("Skip buttons"))
+
+                Text(musicSkipBehavior.description)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            }
-            if musicControlWindowEnabled {
-                Section {
-                    Picker("Skip buttons", selection: $musicSkipBehavior) {
-                        ForEach(MusicSkipBehavior.allCases) { behavior in
-                            Text(behavior.displayName).tag(behavior)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .settingsHighlight(id: highlightID("Skip buttons"))
-
-                    Text(musicSkipBehavior.description)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } header: {
-                    Text("Floating window panel skip behaviour")
-                }
+            } header: {
+                Text("Skip button behaviour")
+            } footer: {
+                Text("Applies everywhere the transport controls appear: the notch player, the lock screen panel, and the floating window.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             Section {
                 Toggle(
@@ -2960,13 +3580,6 @@ struct Media: View {
                 }
                 .disabled(!coordinator.musicLiveActivityEnabled || standardControlsSuppressed)
                 .help("Displays play/pause and skip buttons beside the notch while music is active. Disabled by default.")
-                Toggle("Enable sneak peek", isOn: $enableSneakPeek)
-                Toggle("Show sneak peek on playback changes", isOn: $showSneakPeekOnTrackChange)
-                    .disabled(!enableSneakPeek)
-                Defaults.Toggle(key: .enableLyrics) {
-                    Text("Enable lyrics")
-                }
-                .settingsHighlight(id: highlightID("Enable lyrics"))
                 Defaults.Toggle(key: .showLiveCanvasInDynamicIsland) {
                     Text("Show live canvas in Dynamic Island")
                 }
@@ -2984,13 +3597,6 @@ struct Media: View {
                 }
                 .settingsHighlight(id: highlightID("Enable album art parallax effect"))
                 
-                Picker("Sneak Peek Style", selection: $sneakPeekStyles){
-                    ForEach(SneakPeekStyle.allCases) { style in
-                        Text(style.rawValue).tag(style)
-                    }
-                }
-                .disabled(!enableSneakPeek)
-                .settingsHighlight(id: highlightID("Sneak Peek Style"))
 
                 HStack {
                     Stepper(value: $waitInterval, in: 0...10, step: 1) {
@@ -3012,6 +3618,125 @@ struct Media: View {
             }
 
             Section {
+                Toggle("Enable sneak peek", isOn: $enableSneakPeek)
+                Toggle("Show sneak peek on playback changes", isOn: $showSneakPeekOnTrackChange)
+                    .disabled(!enableSneakPeek)
+                Picker("Sneak Peek Style", selection: $sneakPeekStyles){
+                    ForEach(SneakPeekStyle.allCases) { style in
+                        Text(style.localizedName).tag(style)
+                    }
+                }
+                .disabled(!enableSneakPeek)
+                .settingsHighlight(id: highlightID("Sneak Peek Style"))
+            } header: {
+                Text("Sneak peek")
+            }
+
+            Section {
+                Defaults.Toggle(key: .enableLyrics) {
+                    Text("Show lyrics")
+                }
+                .disabled(enableMinimalisticUI || !showStandardMediaControls)
+                .opacity(enableMinimalisticUI || !showStandardMediaControls ? 0.5 : 1)
+                .help(
+                    enableMinimalisticUI
+                        ? "Disable Minimalistic UI to show lyrics."
+                        : !showStandardMediaControls
+                            ? "Enable Dynamic Island media controls to show lyrics."
+                            : ""
+                )
+                .settingsHighlight(id: highlightID("Show lyrics"))
+
+                if enableLyrics && !enableMinimalisticUI && showStandardMediaControls {
+                    // Caption inside the row rather than after it: a Form gives
+                    // every top-level view its own row and a divider, so the
+                    // explanation was being ruled off from the control it
+                    // explains and read as belonging to nothing.
+                    VStack(alignment: .leading, spacing: 6) {
+                        SettingsSegmentedPicker(
+                            "Highlight",
+                            selection: $lyricHighlightStyle,
+                            items: Array(LyricHighlightStyle.allCases)
+                        ) { $0.localizedName }
+
+                        Text(lyricHighlightStyle.explanation)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .settingsHighlight(id: highlightID("Lyric highlight"))
+                }
+
+                if enableLyrics && !enableMinimalisticUI && showStandardMediaControls {
+                    Defaults.Toggle(key: .pinLyricsWhenClosed) {
+                        Text("Keep lyrics under the closed notch")
+                    }
+                    .settingsHighlight(id: highlightID("Keep lyrics under the closed notch"))
+
+                    SettingsSegmentedPicker(
+                        "Pinned lyric context",
+                        selection: $pinnedLyricContext,
+                        items: Array(PinnedLyricContext.allCases)
+                    ) { $0.localizedName }
+                    .disabled(!pinLyricsWhenClosed)
+                    .settingsHighlight(id: highlightID("Pinned lyric context"))
+
+
+                    Text("Shows timed lyrics below the closed notch with the selected context. Keeps the space during instrumental breaks; hides the words while a HUD is on screen. Can also be toggled from the pin on the lyrics panel.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Text(
+                    showCalendar
+                        ? "Lyrics sit on one line under the artist name, since the calendar is using the rest of the notch. Turn the calendar off to give them a full panel beside the player."
+                        : "Lyrics get their own panel beside the player. Turn the calendar on to move them under the artist name instead."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                if enableMinimalisticUI {
+                    Text("Disable Minimalistic UI to use lyrics.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if !showStandardMediaControls {
+                    Text("Enable Dynamic Island media controls to use lyrics.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if enableLyrics && !enableMinimalisticUI && !showCalendar && showStandardMediaControls {
+                    Slider(value: $lyricsPanelWidth, in: 180...420, step: 10) {
+                        HStack {
+                            Text("Side lyrics width")
+                            Spacer()
+                            Text("\(Int(lyricsPanelWidth)) px")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .settingsHighlight(id: highlightID("Side lyrics width"))
+
+                    Slider(value: $lyricsPanelOffset, in: -100...100, step: 1) {
+                        HStack {
+                            Text("Side lyrics horizontal offset")
+                            Spacer()
+                            Text("\(lyricsPanelOffset >= 0 ? "+" : "")\(Int(lyricsPanelOffset)) px")
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .settingsHighlight(id: highlightID("Side lyrics horizontal offset"))
+
+                    Text("These controls apply when the calendar is disabled.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text("Lyrics")
+            }
+
+            Section {
                 Defaults.Toggle(key: .enableRealTimeWaveform) {
                     HStack {
                         Text("Enable real-time waveform")
@@ -3019,12 +3744,47 @@ struct Media: View {
                     }
                 }
                 .settingsHighlight(id: highlightID("Enable real-time waveform"))
+                
+                Picker("Visualizer candles", selection: $visualizerBarCount) {
+                    Text("4").tag(4)
+                    Text("5").tag(5)
+                    Text("6").tag(6)
+                }
+                
+                Picker("Color extraction", selection: $colorExtractionMode) {
+                    Text("Legacy").tag(ColorExtractionMode.legacy)
+                    Text("Vibrant").tag(ColorExtractionMode.vibrant)
+                }
+                
+                Toggle("Scrubbable real-time waveform", isOn: $enableWaveformScrubber)
             } header: {
-                Text("Music Visualizer")
+                Text("Music visualizer")
             } footer: {
                 Text("When enabled, the music visualizer displays real-time audio spectrum data synced to your music. Requires macOS 14.2+ and uses minimal CPU/GPU resources via the Accelerate framework.")
             }
 
+            Section(header: Text("Lock Screen media")) {
+                Defaults.Toggle(key: .lockScreenMusicAlbumParallaxEnabled) {
+                    Text("Enable album art parallax")
+                }
+                .settingsHighlight(id: highlightID("Enable album art parallax"))
+                Text("Applies the notch-style parallax effect to the lock screen media widget album art.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Defaults.Toggle(key: .alwaysShowLockScreenVolume) {
+                        Text("Always show volume control")
+                    }
+                    .disabled(!showMediaOutputControl)
+                    Text(showMediaOutputControl
+                         ? "Keeps a volume slider under the playback controls on the lock screen, instead of leaving it behind the output button. The volume keys move it while the Mac is locked, where the notch cannot draw. Also on the Lock Screen tab."
+                         : "Needs the \"Change Media Output\" control above, which the lock screen panel takes its volume slider from.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .settingsHighlight(id: highlightID("Always show volume control"))
+            }
             Section {
                 Defaults.Toggle(key: .enableLockScreenMediaWidget) {
                     Text("Show lock screen media panel")
@@ -3044,6 +3804,7 @@ struct Media: View {
                     Text("Show panel border")
                 }
                 .disabled(!enableLockScreenMediaWidget)
+
                 if lockScreenGlassCustomizationMode == .customLiquid {
                     Defaults.Toggle(key: .lockScreenMusicUsesEnhancedLiquidBorder) {
                         Text("Use enhanced liquid border")
@@ -3065,29 +3826,27 @@ struct Media: View {
                         .opacity(enableLockScreenMediaWidget ? 1 : 0.5)
                         .settingsHighlight(id: highlightID("Enable media panel blur"))
                 }
-                VStack(alignment: .leading, spacing: 4) {
-                    Defaults.Toggle(key: .lockScreenMusicFullscreenArtworkEnabled) {
-                        Text("Fullscreen artwork on right-click")
-                    }
-                    .disabled(!enableLockScreenMediaWidget)
-                    .settingsHighlight(id: highlightID("Fullscreen artwork on right-click"))
-                    Defaults.Toggle(key: .lockScreenUseArtworkLayoutOverFullscreenCanvas) {
-                        Text("Use album art layout over fullscreen canvas")
-                    }
-                    .disabled(!enableLockScreenMediaWidget || !lockScreenMusicFullscreenArtworkEnabled)
-                    .settingsHighlight(id: highlightID("Use album art layout over fullscreen canvas"))
-                    Defaults.Toggle(key: .lockScreenKeepAlbumArtVisibleDuringFullscreenArtwork) {
-                        Text("Keep album art visible during fullscreen artwork")
-                    }
-                    .disabled(!enableLockScreenMediaWidget || !lockScreenMusicFullscreenArtworkEnabled)
-                    .settingsHighlight(id: highlightID("Keep album art visible during fullscreen artwork"))
-                    Text("Right-click the album art on the lock screen to set it as the wallpaper. Right-click again or click the background to restore the original wallpaper. If a canvas is available, Isle can also keep the same album art + player layout on top of the live canvas.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                Defaults.Toggle(key: .lockScreenMusicFullscreenArtworkEnabled) {
+                    Text("Fullscreen artwork on right-click")
                 }
+                .disabled(!enableLockScreenMediaWidget)
+                .settingsHighlight(id: highlightID("Fullscreen artwork on right-click"))
+                Defaults.Toggle(key: .lockScreenUseArtworkLayoutOverFullscreenCanvas) {
+                    Text("Use album art layout over fullscreen canvas")
+                }
+                .disabled(!enableLockScreenMediaWidget || !lockScreenMusicFullscreenArtworkEnabled)
+                .settingsHighlight(id: highlightID("Use album art layout over fullscreen canvas"))
+                Defaults.Toggle(key: .lockScreenKeepAlbumArtVisibleDuringFullscreenArtwork) {
+                    Text("Keep album art visible during fullscreen artwork")
+                }
+                .disabled(!enableLockScreenMediaWidget || !lockScreenMusicFullscreenArtworkEnabled)
+                .settingsHighlight(id: highlightID("Keep album art visible during fullscreen artwork"))
+                Text("Right-click the album art on the lock screen to set it as the wallpaper. Right-click again or click the background to restore the original wallpaper. If a canvas is available, Isle can also keep the same album art + player layout on top of the live canvas.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             } header: {
-                Text("Lock Screen Integration")
+                Text("Lock Screen integration")
             } footer: {
                 Text("These controls mirror the Lock Screen tab so you can tune the media overlay while focusing on playback settings.")
             }
@@ -3100,7 +3859,8 @@ struct Media: View {
     // Only show controller options that are available on this macOS version
     private var availableMediaControllers: [MediaControllerType] {
         if MusicManager.shared.isNowPlayingDeprecated {
-            return MediaControllerType.allCases.filter { $0 != .nowPlaying }
+            // Keep the current choice listed so the picker never goes blank.
+            return MediaControllerType.allCases.filter { $0 != .nowPlaying || $0 == mediaController }
         } else {
             return MediaControllerType.allCases
         }
@@ -3131,6 +3891,10 @@ struct Media: View {
 struct CalendarSettings: View {
     @ObservedObject private var calendarManager = CalendarManager.shared
     @Default(.showCalendar) var showCalendar: Bool
+    @Default(.showCalendarBesideMusicPlayer) private var showCalendarBesideMusicPlayer
+    @Default(.calendarViewMode) var calendarViewMode: CalendarViewMode
+    @Default(.showCalendarDatePicker) private var showCalendarDatePicker
+    @Default(.enableLyrics) private var enableLyrics
     @Default(.enableReminderLiveActivity) var enableReminderLiveActivity
     @Default(.reminderPresentationStyle) var reminderPresentationStyle
     @Default(.reminderLeadTime) var reminderLeadTime
@@ -3173,66 +3937,81 @@ struct CalendarSettings: View {
 
         var title: String {
             switch self {
-            case .mins15: return "15 mins"
-            case .mins30: return "30 mins"
-            case .hour1: return "1 hour"
-            case .hours3: return "3 hours"
-            case .hours6: return "6 hours"
-            case .hours12: return "12 hours"
-            case .restOfDay: return "Rest of the day"
-            case .allTime: return "All time"
+            case .mins15: return String(localized: "15 mins")
+            case .mins30: return String(localized: "30 mins")
+            case .hour1: return String(localized: "1 hour")
+            case .hours3: return String(localized: "3 hours")
+            case .hours6: return String(localized: "6 hours")
+            case .hours12: return String(localized: "12 hours")
+            case .restOfDay: return String(localized: "Rest of the day")
+            case .allTime: return String(localized: "All time")
             }
         }
     }
 
     var body: some View {
         Form {
-            if !calendarManager.hasCalendarAccess || !calendarManager.hasReminderAccess {
-                Text("Calendar or Reminder access is denied. Please enable it in System Settings.")
-                    .foregroundColor(.red)
-                    .multilineTextAlignment(.center)
-                    .padding()
-
-                HStack {
-                    Button("Request Access") {
-                        Task {
-                            await calendarManager.checkCalendarAuthorization()
-                            await calendarManager.checkReminderAuthorization()
-                        }
-                    }
-                    .buttonStyle(.borderedProminent)
-
-                    Button("Open System Settings") {
-                        if let settingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars") {
-                            NSWorkspace.shared.open(settingsURL)
-                        }
-                    }
+            Section(header: Text("Permissions")) {
+                CalendarPermissionRow(entity: .event, status: calendarManager.calendarAuthorizationStatus) {
+                    await calendarManager.checkCalendarAuthorization()
                 }
-            } else {
-                // Permissions status
-                Section(header: Text("Permissions")) {
-                    HStack {
-                        Text("Calendars")
-                        Spacer()
-                        Text(statusText(for: calendarManager.calendarAuthorizationStatus))
-                            .foregroundColor(color(for: calendarManager.calendarAuthorizationStatus))
-                    }
-                    HStack {
-                        Text("Reminders")
-                        Spacer()
-                        Text(statusText(for: calendarManager.reminderAuthorizationStatus))
-                            .foregroundColor(color(for: calendarManager.reminderAuthorizationStatus))
-                    }
+                CalendarPermissionRow(entity: .reminder, status: calendarManager.reminderAuthorizationStatus) {
+                    await calendarManager.checkReminderAuthorization()
                 }
+            }
 
+            if calendarManager.access.canShowSettings {
                 Defaults.Toggle(key: .showCalendar) {
                     Text("Show calendar")
                 }
                 .settingsHighlight(id: highlightID("Show calendar"))
+                Defaults.Toggle(key: .showCalendarBesideMusicPlayer) {
+                    Text("Show beside music player")
+                }
+                .disabled(!showCalendar)
+                .settingsHighlight(id: highlightID("Show beside music player"))
+                Text("Turn this off to give the music player the whole Home tab. The calendar still appears there when the player is hidden.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if enableLyrics && showCalendarBesideMusicPlayer {
+                    Text("Lyrics are on too, so the two share the notch and lyrics drop to a single line under the artist name.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                Defaults.Toggle(key: .showCalendarDatePicker) {
+                    Text("Show date picker")
+                }
+                .disabled(!showCalendar)
+                .settingsHighlight(id: highlightID("Show date picker"))
+                Text("When the calendar has the Home tab to itself, turn this off to show only the day's events.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Picker("Calendar view", selection: $calendarViewMode) {
+                        ForEach(CalendarViewMode.allCases) { viewMode in
+                            Text(viewMode.displayName).tag(viewMode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .disabled(!showCalendar || !showCalendarDatePicker)
+
+                    Text(calendarViewMode.description)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .settingsHighlight(id: highlightID("Calendar view"))
 
                 Section(header: Text("Event List")) {
                     Toggle("Hide completed reminders", isOn: $hideCompletedReminders)
                         .settingsHighlight(id: highlightID("Hide completed reminders"))
+                        .disabled(!calendarManager.hasReminderAccess)
                     Toggle("Show full event titles", isOn: $showFullEventTitles)
                         .settingsHighlight(id: highlightID("Show full event titles"))
                     Toggle("Auto-scroll to next event", isOn: $autoScrollToNextEvent)
@@ -3256,12 +4035,11 @@ struct CalendarSettings: View {
                     }
                     .settingsHighlight(id: highlightID("Enable reminder live activity"))
 
-                    Picker("Countdown style", selection: $reminderPresentationStyle) {
-                        ForEach(ReminderPresentationStyle.allCases) { style in
-                            Text(style.displayName).tag(style)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    SettingsSegmentedPicker(
+                        "Countdown style",
+                        selection: $reminderPresentationStyle,
+                        items: Array(ReminderPresentationStyle.allCases)
+                    ) { $0.displayName }
                     .disabled(!enableReminderLiveActivity)
                     .settingsHighlight(id: highlightID("Countdown style"))
 
@@ -3299,14 +4077,21 @@ struct CalendarSettings: View {
                     Defaults.Toggle(key: .enableLockScreenReminderWidget) {
                         Text("Show lock screen reminder")
                     }
+                    .disabled(!enableReminderLiveActivity)
+                    .help(enableReminderLiveActivity ? "" : "Requires the reminder live activity, which is off in the section above.")
                     .settingsHighlight(id: highlightID("Show lock screen reminder"))
 
-                    Picker("Chip color", selection: $lockScreenReminderChipStyle) {
-                        ForEach(LockScreenReminderChipStyle.allCases) { style in
-                            Text(style.rawValue).tag(style)
-                        }
+                    if !enableReminderLiveActivity {
+                        Text("The lock screen reminder is produced by the reminder live activity, which is currently off above.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
-                    .pickerStyle(.segmented)
+
+                    SettingsSegmentedPicker(
+                        "Chip color",
+                        selection: $lockScreenReminderChipStyle,
+                        items: Array(LockScreenReminderChipStyle.allCases)
+                    ) { $0.localizedName }
                     .disabled(!enableLockScreenReminderWidget || !enableReminderLiveActivity)
                     .settingsHighlight(id: highlightID("Chip color"))
                 }
@@ -3448,6 +4233,8 @@ struct CalendarSettings: View {
                     .settingsHighlight(id: highlightID("Show start time after event begins"))
                 }
                 
+                .disabled(!calendarManager.hasCalendarAccess)
+
                 // MARK: - Third-party Calendar Integration
                 Section {
                     Defaults.Toggle(key: .enableThirdPartyCalendarApp) {
@@ -3486,7 +4273,7 @@ struct CalendarSettings: View {
                         }
                     }
                 } header: {
-                    Text("Third-party Calendar Integration")
+                    Text("Third-party calendar integration")
                 } footer: {
                     Text("When enabled, clicking on calendar events will open the selected third-party calendar app instead of Apple Calendar.")
                 }
@@ -3538,35 +4325,15 @@ struct CalendarSettings: View {
                 }
             }
         }
-        .onAppear {
-            Task {
-                await calendarManager.checkCalendarAuthorization()
-                await calendarManager.checkReminderAuthorization()
-            }
+        .task {
+            await calendarManager.refreshAuthorization()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            Task { await calendarManager.refreshAuthorizationIfChanged() }
         }
         .navigationTitle("Calendar")
     }
 
-    private func statusText(for status: EKAuthorizationStatus) -> String {
-        switch status {
-        case .fullAccess, .authorized: return String(localized: "Full Access")
-        case .writeOnly: return String(localized: "Write Only")
-        case .denied: return String(localized: "Denied")
-        case .restricted: return String(localized: "Restricted")
-        case .notDetermined: return String(localized: "Not Determined")
-        @unknown default: return String(localized: "Unknown")
-        }
-    }
-
-    private func color(for status: EKAuthorizationStatus) -> Color {
-        switch status {
-        case .fullAccess, .authorized: return .green
-        case .writeOnly: return .yellow
-        case .denied, .restricted: return .red
-        case .notDetermined: return .secondary
-        @unknown default: return .secondary
-        }
-    }
 }
 
 struct About: View {
@@ -3586,11 +4353,12 @@ struct About: View {
                     HStack {
                         Text("Version")
                         Spacer()
+
                         if showBuildNumber {
                             Text("(\(Bundle.main.buildVersionNumber ?? ""))")
                                 .foregroundStyle(.secondary)
                         }
-                        Text(Bundle.main.releaseVersionNumber ?? "unkown")
+                        Text(Bundle.main.releaseVersionNumber ?? String(localized: "Unknown"))
                             .foregroundStyle(.secondary)
                     }
                     .onTapGesture {
@@ -3769,9 +4537,9 @@ private extension DevicesSettingsView {
         var title: String {
             switch self {
             case .symbol:
-                return "Symbol"
+                return String(localized: "Symbol")
             case .threeD:
-                return "3D"
+                return String(localized: "3D")
             }
         }
     }
@@ -3818,10 +4586,7 @@ private extension DevicesSettingsView {
                         .font(.system(size: 24, weight: .semibold))
                         .symbolRenderingMode(.hierarchical)
                 case .threeD:
-                    if let url = Bundle.main.url(
-                        forResource: BluetoothAudioDeviceType.airpods.inlineHUDAnimationBaseName,
-                        withExtension: "mov"
-                    ) {
+                    if let url = BluetoothAudioDeviceType.airpods.inlineHUDAnimationURL {
                         SettingsLoopingVideoIcon(url: url, size: CGSize(width: 28, height: 28))
                             .frame(width: 28, height: 28)
                     } else {
@@ -3911,6 +4676,7 @@ struct Shelf: View {
     @Default(.expandedDragDetection) var expandedDragDetection
     @Default(.copyOnDrag) var copyOnDrag
     @Default(.autoRemoveShelfItems) var autoRemoveShelfItems
+    @Default(.enableShelfConversion) var enableShelfConversion
     @StateObject private var quickShareService = QuickShareService.shared
     @ObservedObject private var fullDiskAccessPermission = FullDiskAccessPermissionStore.shared
     @ObservedObject private var shelfFolderAccessPermission = ShelfFolderAccessPermissionStore.shared
@@ -3991,6 +4757,11 @@ struct Shelf: View {
                 }
                 .settingsHighlight(id: highlightID("Copy items on drag"))
 
+                Defaults.Toggle(key: .allowMoveOnDrag) {
+                    Text("Allow moving files when dragging out")
+                }
+                .settingsHighlight(id: highlightID("Allow moving files when dragging out"))
+
                 Defaults.Toggle(key: .autoRemoveShelfItems) {
                     Text("Remove from shelf after dragging")
                 }
@@ -4041,6 +4812,26 @@ struct Shelf: View {
             if quickShareProvider == "LocalSend" {
                 LocalSendSettingsSection(highlightID: highlightID)
             }
+
+            Section {
+                Defaults.Toggle(key: .enableShelfConversion) {
+                    Text("Enable File Conversion")
+                }
+                .settingsHighlight(id: highlightID("Enable File Conversion"))
+
+                if enableShelfConversion {
+                    Defaults.Toggle(key: .shelfConversionReplacesOriginalItem) {
+                        Text("Replace the Original Item")
+                    }
+                    .settingsHighlight(id: highlightID("Replace the Original Item"))
+                }
+            } header: {
+                Text("Convert")
+            } footer: {
+                Text("Adds a \"Convert To\" menu when you right-click a file on the shelf, offering only the formats that file can actually become. The file on disk is never modified or deleted.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .accentColor(.effectiveAccent)
         .navigationTitle("Shelf")
@@ -4077,7 +4868,7 @@ private struct LocalSendSettingsSection: View {
                 .pickerStyle(.menu)
             }
         } header: {
-            Text("LocalSend Device Picker")
+            Text("LocalSend device picker")
         } footer: {
             Text("Customize the appearance of the LocalSend device selection popup that appears when you drop files.")
                 .font(.caption)
@@ -4094,6 +4885,9 @@ struct LiveActivitiesSettings: View {
     @ObservedObject private var fullDiskAccessPermission = FullDiskAccessPermissionStore.shared
 
     @Default(.enableScreenRecordingDetection) var enableScreenRecordingDetection
+    @Default(.showRecordingIndicator) var showRecordingIndicator
+    @Default(.recordingHoverStyle) var recordingHoverStyle
+    @Default(.recordingControlMode) var recordingControlMode
     @Default(.enableDoNotDisturbDetection) var enableDoNotDisturbDetection
     @Default(.focusIndicatorNonPersistent) var focusIndicatorNonPersistent
     @Default(.capsLockIndicatorTintMode) var capsLockTintMode
@@ -4104,189 +4898,6 @@ struct LiveActivitiesSettings: View {
 
     var body: some View {
         Form {
-            Section {
-                Defaults.Toggle(key: .enableScreenRecordingDetection) {
-                    Text("Enable Screen Recording Detection")
-                }
-                .settingsHighlight(id: highlightID("Enable Screen Recording Detection"))
-
-                Defaults.Toggle(key: .showRecordingIndicator) {
-                    Text("Show Recording Indicator")
-                }
-                .disabled(!enableScreenRecordingDetection)
-                .settingsHighlight(id: highlightID("Show Recording Indicator"))
-
-                if recordingManager.isMonitoring {
-                    HStack {
-                        Text("Detection Status")
-                        Spacer()
-                        if recordingManager.isRecording {
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(Color.red)
-                                    .frame(width: 8, height: 8)
-                                Text("Recording Detected")
-                                    .foregroundColor(.red)
-                            }
-                        } else {
-                            Text("Active - No Recording")
-                                .foregroundColor(.green)
-                        }
-                    }
-                }
-            } header: {
-                Text("Screen Recording")
-            } footer: {
-                Text("Uses event-driven private API for real-time screen recording detection")
-            }
-
-            Section {
-                if !fullDiskAccessPermission.isAuthorized {
-                    SettingsPermissionCallout(
-                        title: String(localized: "Custom Focus metadata"),
-                        message: String(localized: "Full Disk Access unlocks custom Focus icons, colors, and labels. Standard Focus detection still works without it—grant access only if you need personalized indicators."),
-                        icon: "externaldrive.fill",
-                        iconColor: .purple,
-                        requestButtonTitle: String(localized: "Request Full Disk Access"),
-                        openSettingsButtonTitle: String(localized: "Open Privacy & Security"),
-                        requestAction: { fullDiskAccessPermission.requestAccessPrompt() },
-                        openSettingsAction: { fullDiskAccessPermission.openSystemSettings() }
-                    )
-                }
-
-                Defaults.Toggle(key: .enableDoNotDisturbDetection) {
-                    Text("Enable Focus Detection")
-                }
-                .settingsHighlight(id: highlightID("Enable Focus Detection"))
-
-                Defaults.Toggle(key: .showDoNotDisturbIndicator) {
-                    Text("Show Focus Indicator")
-                }
-                .disabled(!enableDoNotDisturbDetection)
-                .settingsHighlight(id: highlightID("Show Focus Indicator"))
-
-                Defaults.Toggle(key: .showDoNotDisturbLabel) {
-                    Text("Show Focus Label")
-                }
-                .disabled(!enableDoNotDisturbDetection || focusIndicatorNonPersistent)
-                .help(focusIndicatorNonPersistent ? "Labels are forced to compact on/off text while brief toast mode is enabled." : "Show the active Focus name inside the indicator.")
-                .settingsHighlight(id: highlightID("Show Focus Label"))
-
-                Defaults.Toggle(key: .focusIndicatorNonPersistent) {
-                    Text("Show Focus as brief toast")
-                }
-                .disabled(!enableDoNotDisturbDetection)
-                .settingsHighlight(id: highlightID("Show Focus as brief toast"))
-                .help("When enabled, Focus appears briefly (on/off) and then collapses instead of staying visible.")
-
-                if doNotDisturbManager.isMonitoring {
-                    HStack {
-                        Text("Focus Status")
-                        Spacer()
-                        if doNotDisturbManager.isDoNotDisturbActive {
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(Color.purple)
-                                    .frame(width: 8, height: 8)
-                                Text(doNotDisturbManager.currentFocusModeName.isEmpty ? "Focus Enabled" : doNotDisturbManager.currentFocusModeName)
-                                    .foregroundColor(.purple)
-                            }
-                        } else {
-                            Text("Active - No Focus")
-                                .foregroundColor(.green)
-                        }
-                    }
-                } else {
-                    HStack {
-                        Text("Focus Status")
-                        Spacer()
-                        Text("Disabled")
-                            .foregroundColor(.secondary)
-                    }
-                }
-            } header: {
-                Text("Do Not Disturb")
-            } footer: {
-                Text("Listens for Focus session changes via distributed notifications")
-            }
-
-            Section {
-                Defaults.Toggle(key: .enableCapsLockIndicator) {
-                    Text("Show Caps Lock Indicator")
-                }
-                .settingsHighlight(id: highlightID("Show Caps Lock Indicator"))
-
-                Defaults.Toggle(key: .showCapsLockLabel) {
-                    Text("Show Caps Lock label")
-                }
-                .disabled(!Defaults[.enableCapsLockIndicator])
-                .settingsHighlight(id: highlightID("Show Caps Lock label"))
-
-                Picker("Caps Lock color", selection: $capsLockTintMode) {
-                    ForEach(CapsLockIndicatorTintMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .disabled(!Defaults[.enableCapsLockIndicator])
-                .settingsHighlight(id: highlightID("Caps Lock color"))
-            } header: {
-                Text("Caps Lock Indicator")
-            } footer: {
-                Text("Adds a notch HUD when Caps Lock is enabled, with optional label and tint controls.")
-            }
-
-            Section {
-                Defaults.Toggle(key: .enableCameraDetection) {
-                    Text("Enable Camera Detection")
-                }
-                .settingsHighlight(id: highlightID("Enable Camera Detection"))
-                Defaults.Toggle(key: .enableMicrophoneDetection) {
-                    Text("Enable Microphone Detection")
-                }
-                .settingsHighlight(id: highlightID("Enable Microphone Detection"))
-
-                if privacyManager.isMonitoring {
-                    HStack {
-                        Text("Camera Status")
-                        Spacer()
-                        if privacyManager.cameraActive {
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(Color.green)
-                                    .frame(width: 8, height: 8)
-                                Text("Camera Active")
-                                    .foregroundColor(.green)
-                            }
-                        } else {
-                            Text("Inactive")
-                                .foregroundColor(.secondary)
-                        }
-                    }
-
-                    HStack {
-                        Text("Microphone Status")
-                        Spacer()
-                        if privacyManager.microphoneActive {
-                            HStack(spacing: 4) {
-                                Circle()
-                                    .fill(Color.yellow)
-                                    .frame(width: 8, height: 8)
-                                Text("Microphone Active")
-                                    .foregroundColor(.yellow)
-                            }
-                        } else {
-                            Text("Inactive")
-                                .foregroundColor(.secondary)
-                        }
-                    }
-                }
-            } header: {
-                Text("Privacy Indicators")
-            } footer: {
-                Text("Shows green camera icon and yellow microphone icon when in use. Uses event-driven CoreAudio and CoreMediaIO APIs.")
-            }
-
             Section {
                 Toggle(
                     "Enable music live activity",
@@ -4309,6 +4920,206 @@ struct LiveActivitiesSettings: View {
             } footer: {
                 Text("Configure countdown style and lock screen widgets in the Calendar tab.")
             }
+
+            Section {
+                Defaults.Toggle(key: .enableScreenRecordingDetection) {
+                    Text("Enable screen recording detection")
+                }
+                .settingsHighlight(id: highlightID("Enable Screen Recording Detection"))
+
+                Defaults.Toggle(key: .showRecordingIndicator) {
+                    Text("Show recording indicator")
+                }
+                .disabled(!enableScreenRecordingDetection)
+                .settingsHighlight(id: highlightID("Show Recording Indicator"))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsSegmentedPicker(
+                        "Recording controls",
+                        selection: $recordingControlMode,
+                        items: Array(RecordingControlMode.allCases)
+                    ) { $0.title }
+
+                    Text("Indicator only keeps the recording live activity passive. With stop button enables native recording controls.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .disabled(!enableScreenRecordingDetection)
+                .settingsHighlight(id: highlightID("Recording Controls"))
+
+                VStack(alignment: .leading, spacing: 8) {
+                    SettingsSegmentedPicker(
+                        "Recording hover style",
+                        selection: $recordingHoverStyle,
+                        items: Array(RecordingHoverStyle.allCases)
+                    ) { $0.title }
+
+                    Text("Default uses the expanded recording HUD. Inline keeps the stop control inside the notch height.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .disabled(!enableScreenRecordingDetection || !showRecordingIndicator || recordingControlMode != .withStopButton)
+                .settingsHighlight(id: highlightID("Recording Hover Style"))
+
+                if recordingManager.isMonitoring {
+                    LabeledContent("Detection status") {
+                        if recordingManager.isRecording {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(Color.red)
+                                    .frame(width: 8, height: 8)
+                                Text("Recording Detected")
+                                    .foregroundColor(.red)
+                            }
+                        } else {
+                            Text("Active - No Recording")
+                                .foregroundColor(.green)
+                        }
+                    }
+                }
+            } header: {
+                Text("Screen recording")
+            } footer: {
+                Text("Uses event-driven private API for real-time screen recording detection")
+            }
+
+            Section {
+                if !fullDiskAccessPermission.isAuthorized {
+                    SettingsPermissionCallout(
+                        title: String(localized: "Custom Focus metadata"),
+                        message: String(localized: "Full Disk Access unlocks custom Focus icons, colors, and labels. Standard Focus detection still works without it—grant access only if you need personalized indicators."),
+                        icon: "externaldrive.fill",
+                        iconColor: .purple,
+                        requestButtonTitle: String(localized: "Request Full Disk Access"),
+                        openSettingsButtonTitle: String(localized: "Open Privacy & Security"),
+                        requestAction: { fullDiskAccessPermission.requestAccessPrompt() },
+                        openSettingsAction: { fullDiskAccessPermission.openSystemSettings() }
+                    )
+                }
+
+                Defaults.Toggle(key: .enableDoNotDisturbDetection) {
+                    Text("Enable Focus detection")
+                }
+                .settingsHighlight(id: highlightID("Enable Focus Detection"))
+
+                Defaults.Toggle(key: .showDoNotDisturbIndicator) {
+                    Text("Show Focus indicator")
+                }
+                .disabled(!enableDoNotDisturbDetection)
+                .settingsHighlight(id: highlightID("Show Focus Indicator"))
+
+                Defaults.Toggle(key: .showDoNotDisturbLabel) {
+                    Text("Show Focus label")
+                }
+                .disabled(!enableDoNotDisturbDetection || focusIndicatorNonPersistent)
+                .help(focusIndicatorNonPersistent ? "Labels are forced to compact on/off text while brief toast mode is enabled." : "Show the active Focus name inside the indicator.")
+                .settingsHighlight(id: highlightID("Show Focus Label"))
+
+                Defaults.Toggle(key: .focusIndicatorNonPersistent) {
+                    Text("Show Focus as brief toast")
+                }
+                .disabled(!enableDoNotDisturbDetection)
+                .settingsHighlight(id: highlightID("Show Focus as brief toast"))
+                .help("When enabled, Focus appears briefly (on/off) and then collapses instead of staying visible.")
+
+                if doNotDisturbManager.isMonitoring {
+                    LabeledContent("Focus status") {
+                        if doNotDisturbManager.isDoNotDisturbActive {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(Color.purple)
+                                    .frame(width: 8, height: 8)
+                                Text(doNotDisturbManager.currentFocusModeName.isEmpty ? String(localized: "Focus Enabled") : doNotDisturbManager.currentFocusModeName)
+                                    .foregroundColor(.purple)
+                            }
+                        } else {
+                            Text("Active - No Focus")
+                                .foregroundColor(.green)
+                        }
+                    }
+                } else {
+                    LabeledContent("Focus status") {
+                        Text("Disabled")
+                            .foregroundColor(.secondary)
+                    }
+                }
+            } header: {
+                Text("Do Not Disturb")
+            } footer: {
+                Text("Listens for Focus session changes via distributed notifications")
+            }
+
+            Section {
+                Defaults.Toggle(key: .enableCapsLockIndicator) {
+                    Text("Show Caps Lock indicator")
+                }
+                .settingsHighlight(id: highlightID("Show Caps Lock Indicator"))
+
+                Defaults.Toggle(key: .showCapsLockLabel) {
+                    Text("Show Caps Lock label")
+                }
+                .disabled(!Defaults[.enableCapsLockIndicator])
+                .settingsHighlight(id: highlightID("Show Caps Lock label"))
+
+                SettingsSegmentedPicker(
+                    "Caps Lock color",
+                    selection: $capsLockTintMode,
+                    items: Array(CapsLockIndicatorTintMode.allCases)
+                ) { $0.displayName }
+                .disabled(!Defaults[.enableCapsLockIndicator])
+                .settingsHighlight(id: highlightID("Caps Lock color"))
+            } header: {
+                Text("Caps Lock indicator")
+            } footer: {
+                Text("Adds a notch HUD when Caps Lock is enabled, with optional label and tint controls.")
+            }
+
+            Section {
+                Defaults.Toggle(key: .enableCameraDetection) {
+                    Text("Enable camera detection")
+                }
+                .settingsHighlight(id: highlightID("Enable Camera Detection"))
+                Defaults.Toggle(key: .enableMicrophoneDetection) {
+                    Text("Enable microphone detection")
+                }
+                .settingsHighlight(id: highlightID("Enable Microphone Detection"))
+
+                if privacyManager.isMonitoring {
+                    LabeledContent("Camera status") {
+                        if privacyManager.cameraActive {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(Color.green)
+                                    .frame(width: 8, height: 8)
+                                Text("Camera Active")
+                                    .foregroundColor(.green)
+                            }
+                        } else {
+                            Text("Inactive")
+                                .foregroundColor(.secondary)
+                        }
+                    }
+
+                    LabeledContent("Microphone status") {
+                        if privacyManager.microphoneActive {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(Color.yellow)
+                                    .frame(width: 8, height: 8)
+                                Text("Microphone Active")
+                                    .foregroundColor(.yellow)
+                            }
+                        } else {
+                            Text("Inactive")
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                }
+            } header: {
+                Text("Privacy indicators")
+            } footer: {
+                Text("Shows green camera icon and yellow microphone icon when in use. Uses event-driven CoreAudio and CoreMediaIO APIs.")
+            }
         }
         .navigationTitle("Live Activities")
         .onAppear {
@@ -4329,19 +5140,19 @@ struct Appearance: View {
     @Default(.customAppIcons) private var customAppIcons
     @Default(.selectedAppIconID) private var selectedAppIconID
     @Default(.openNotchWidth) var openNotchWidth
+    @Default(.closedNotchWidth) var closedNotchWidth
+    @Default(.customizePhysicalNotchWidth) var customizePhysicalNotchWidth
     @Default(.enableMinimalisticUI) var enableMinimalisticUI
     @Default(.enableNotchLiquidGlass) private var enableNotchLiquidGlass
+    @Default(.enableNotchDock) private var enableNotchDock
     @Default(.notchLiquidGlassDimming) private var notchLiquidGlassDimming
     @Default(.lockScreenGlassCustomizationMode) private var lockScreenGlassCustomizationMode
     @Default(.lockScreenGlassStyle) private var lockScreenGlassStyle
-    @Default(.lockScreenMusicLiquidGlassVariant) private var lockScreenMusicLiquidGlassVariant
-    @Default(.lockScreenTimerLiquidGlassVariant) private var lockScreenTimerLiquidGlassVariant
     @Default(.lockScreenTimerGlassStyle) private var lockScreenTimerGlassStyle
     @Default(.lockScreenTimerGlassCustomizationMode) private var lockScreenTimerGlassCustomizationMode
     @Default(.lockScreenTimerWidgetUsesBlur) private var timerGlassModeIsGlass
-    @Default(.enableLockScreenMediaWidget) private var enableLockScreenMediaWidget
-    @Default(.enableLockScreenTimerWidget) private var enableLockScreenTimerWidget
     @Default(.externalDisplayStyle) private var externalDisplayStyle
+    @Default(.tabBarPosition) private var tabBarPosition
     @State private var selectedListVisualizer: CustomVisualizer? = nil
 
     @State private var isIconImporterPresented = false
@@ -4372,29 +5183,7 @@ struct Appearance: View {
         SettingsTab.appearance.highlightID(for: title)
     }
 
-    private var liquidVariantRange: ClosedRange<Double> {
-        Double(LiquidGlassVariant.supportedRange.lowerBound)...Double(LiquidGlassVariant.supportedRange.upperBound)
-    }
 
-    private var appearanceMusicVariantBinding: Binding<Double> {
-        Binding(
-            get: { Double(lockScreenMusicLiquidGlassVariant.rawValue) },
-            set: { newValue in
-                let raw = Int(newValue.rounded())
-                lockScreenMusicLiquidGlassVariant = LiquidGlassVariant.clamped(raw)
-            }
-        )
-    }
-
-    private var appearanceTimerVariantBinding: Binding<Double> {
-        Binding(
-            get: { Double(lockScreenTimerLiquidGlassVariant.rawValue) },
-            set: { newValue in
-                let raw = Int(newValue.rounded())
-                lockScreenTimerLiquidGlassVariant = LiquidGlassVariant.clamped(raw)
-            }
-        )
-    }
 
     private var timerSurfaceBinding: Binding<LockScreenTimerSurfaceMode> {
         Binding(
@@ -4470,88 +5259,13 @@ struct Appearance: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } header: {
-                    Text("Display Style")
+                    Text("Display style")
                 }
             }
+
+            tabBarControls()
 
             notchWidthControls()
-
-            Section {
-                if #available(macOS 26.0, *) {
-                    Picker("Material", selection: $lockScreenGlassStyle) {
-                        ForEach(LockScreenGlassStyle.allCases) { style in
-                            Text(style.rawValue).tag(style)
-                        }
-                    }
-                    .settingsHighlight(id: highlightID("Lock screen material"))
-                } else {
-                    Picker("Material", selection: $lockScreenGlassStyle) {
-                        ForEach(LockScreenGlassStyle.allCases) { style in
-                            Text(style.rawValue).tag(style)
-                        }
-                    }
-                    .disabled(true)
-                    .settingsHighlight(id: highlightID("Lock screen material"))
-                    Text("Liquid Glass requires macOS 26 or later.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                if lockScreenGlassStyle == .liquid {
-                    Picker("Lock screen glass mode", selection: $lockScreenGlassCustomizationMode) {
-                        ForEach(LockScreenGlassCustomizationMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .settingsHighlight(id: highlightID("Lock screen glass mode"))
-
-                    if lockScreenGlassCustomizationMode == .customLiquid {
-                        Text("Pick per-widget liquid-glass variants below. Changes mirror the Lock Screen tab.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("Music panel variant")
-                                Spacer()
-                                Text("v\(lockScreenMusicLiquidGlassVariant.rawValue)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Slider(value: appearanceMusicVariantBinding, in: liquidVariantRange, step: 1)
-
-                            LockScreenGlassVariantPreviewCell(variant: $lockScreenMusicLiquidGlassVariant)
-                                .padding(.top, 6)
-                        }
-                        .settingsHighlight(id: highlightID("Music panel variant (appearance)"))
-                        .disabled(!enableLockScreenMediaWidget)
-                        .opacity(enableLockScreenMediaWidget ? 1 : 0.4)
-
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text("Timer widget variant")
-                                Spacer()
-                                Text("v\(lockScreenTimerLiquidGlassVariant.rawValue)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Slider(value: appearanceTimerVariantBinding, in: liquidVariantRange, step: 1)
-                        }
-                        .settingsHighlight(id: highlightID("Timer widget variant (appearance)"))
-                        .disabled(!enableLockScreenTimerWidget)
-                        .opacity(enableLockScreenTimerWidget ? 1 : 0.4)
-                    }
-                } else {
-                    Text("Custom Liquid settings require the Liquid Glass material.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("Lock Screen Glass")
-            } footer: {
-                Text("Configure lock screen materials from the Appearance tab. Custom Liquid unlocks variant sliders for both widgets whenever Liquid Glass is selected.")
-            }
 
             Section {
                 Defaults.Toggle(key: .coloredSpectrogram) {
@@ -4559,7 +5273,7 @@ struct Appearance: View {
                 }
                 .settingsHighlight(id: highlightID("Enable colored spectrograms"))
                 Defaults.Toggle(key: .playerColorTinting) {
-                    Text("Enable colored spectograms")
+                    Text("Tint player with album art colors")
                 }
                 Defaults.Toggle(key: .lightingEffect) {
                     Text("Enable blur effect behind album art")
@@ -4567,7 +5281,7 @@ struct Appearance: View {
                 .settingsHighlight(id: highlightID("Enable blur effect behind album art"))
                 Picker("Slider color", selection: $sliderColor) {
                     ForEach(SliderColorEnum.allCases, id: \.self) { option in
-                        Text(option.rawValue)
+                        Text(option.localizedName)
                     }
                 }
                 .settingsHighlight(id: highlightID("Slider color"))
@@ -4580,7 +5294,8 @@ struct Appearance: View {
                     "Use music visualizer spectrogram",
                     isOn: $useMusicVisualizer.animation()
                 )
-                .disabled(true)
+                // Turning it off shows a custom animation, so there has to be one to show.
+                .disabled(useMusicVisualizer && customVisualizers.isEmpty)
                 if !useMusicVisualizer {
                     if customVisualizers.count > 0 {
                         Picker(
@@ -4592,7 +5307,7 @@ struct Appearance: View {
                                 id: \.self
                             ) { visualizer in
                                 Text(visualizer.name)
-                                    .tag(visualizer)
+                                    .tag(Optional(visualizer))
                             }
                         }
                     } else {
@@ -4605,10 +5320,7 @@ struct Appearance: View {
                     }
                 }
             } header: {
-                HStack {
-                    Text("Custom music live activity animation")
-                    customBadge(text: "Coming soon")
-                }
+                Text("Custom music live activity animation")
             }
 
             Section {
@@ -4664,9 +5376,12 @@ struct Appearance: View {
                             if selectedListVisualizer != nil {
                                 let visualizer = selectedListVisualizer!
                                 selectedListVisualizer = nil
-                                customVisualizers.remove(at: customVisualizers.firstIndex(of: visualizer)!)
-                                if visualizer == selectedVisualizer && customVisualizers.count > 0 {
-                                    selectedVisualizer = customVisualizers[0]
+                                customVisualizers.removeAll { $0 == visualizer }
+                                if visualizer == selectedVisualizer {
+                                    selectedVisualizer = customVisualizers.first
+                                }
+                                if customVisualizers.isEmpty {
+                                    useMusicVisualizer = true
                                 }
                             }
                         } label: {
@@ -4710,15 +5425,19 @@ struct Appearance: View {
                             }
 
                             Button {
+                                guard let animationURL = CustomVisualizer.animationURL(from: url) else { return }
                                 let visualizer: CustomVisualizer = .init(
                                     UUID: UUID(),
-                                    name: name,
-                                    url: URL(string: url)!,
+                                    name: name.trimmingCharacters(in: .whitespacesAndNewlines),
+                                    url: animationURL,
                                     speed: speed
                                 )
 
                                 if !customVisualizers.contains(visualizer) {
                                     customVisualizers.append(visualizer)
+                                }
+                                if selectedVisualizer == nil {
+                                    selectedVisualizer = visualizer
                                 }
 
                                 isPresented.toggle()
@@ -4727,6 +5446,10 @@ struct Appearance: View {
                                     .frame(maxWidth: .infinity, alignment: .center)
                             }
                             .buttonStyle(BorderedProminentButtonStyle())
+                            .disabled(
+                                name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                    || CustomVisualizer.animationURL(from: url) == nil
+                            )
                         }
                     }
                     .textFieldStyle(RoundedBorderTextFieldStyle())
@@ -4735,7 +5458,7 @@ struct Appearance: View {
                 }
             } header: {
                 HStack(spacing: 0) {
-                    Text("Custom vizualizers (Lottie)")
+                    Text("Custom visualizers (Lottie)")
                     if !Defaults[.customVisualizers].isEmpty {
                         Text(" – \(Defaults[.customVisualizers].count)")
                             .foregroundStyle(.secondary)
@@ -4872,7 +5595,7 @@ struct Appearance: View {
             case .success(let url):
                 importCustomIcon(from: url)
             case .failure:
-                iconImportError = "Icon import was canceled or failed."
+                iconImportError = String(localized: "Icon import was canceled or failed.")
             }
         }
         .navigationTitle("Appearance")
@@ -4946,7 +5669,7 @@ struct Appearance: View {
 
     private func importCustomIcon(from url: URL) {
         guard let image = NSImage(contentsOf: url) else {
-            iconImportError = "That file could not be loaded as an image."
+            iconImportError = String(localized: "That file could not be loaded as an image.")
             return
         }
         let name = url.deletingPathExtension().lastPathComponent
@@ -4959,7 +5682,7 @@ struct Appearance: View {
             let data = try Data(contentsOf: url)
             try data.write(to: destination, options: [.atomic])
         } catch {
-            iconImportError = "Unable to save the icon file."
+            iconImportError = String(localized: "Unable to save the icon file.")
             return
         }
 
@@ -4994,11 +5717,50 @@ struct Appearance: View {
     }
 
     @ViewBuilder
+    private func tabBarControls() -> some View {
+        Section {
+            Picker("Position", selection: $tabBarPosition) {
+                ForEach(TabBarPosition.allCases, id: \.self) { position in
+                    Text(position.displayName).tag(position)
+                }
+            }
+            .settingsHighlight(id: highlightID("Tab bar position"))
+            Group {
+                if enableNotchDock {
+                    Text("The floating dock replaces the tab bar. Turn it off under Open Notch to use these options.")
+                } else {
+                    Text(tabBarPosition.description)
+                }
+            }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+
+            Defaults.Toggle(key: .tabSwitchOnHover) {
+                Text("Switch tabs on hover")
+            }
+            .settingsHighlight(id: highlightID("Switch tabs on hover"))
+            Text("Resting the pointer on a tab selects it, without a click.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        } header: {
+            Text("Tab bar")
+        }
+        .disabled(enableNotchDock)
+        .onChange(of: tabBarPosition) { _, _ in
+            // The leading rail and the header row need different widths.
+            enforceMinimumNotchWidth()
+        }
+    }
+
+    @ViewBuilder
     private func notchWidthControls() -> some View {
         Section {
             let recommendedMin = currentRecommendedMinimumNotchWidth()
             let tabCount = enabledStandardTabCount()
             let dynamicRange = Double(recommendedMin)...900
+            
+            let closedRange = Double(80)...400
+            let minimalisticRange = Double(250)...600
 
             let widthBinding = Binding<Double>(
                 get: { Double(openNotchWidth) },
@@ -5010,51 +5772,79 @@ struct Appearance: View {
                     }
                 }
             )
-
-            VStack(alignment: .leading, spacing: 10) {
-                Slider(
-                    value: widthBinding,
-                    in: dynamicRange,
-                    step: 10
-                ) {
-                    HStack {
-                        Text("Expanded notch width")
-                        Spacer()
-                        Text("\(Int(openNotchWidth)) px")
-                            .foregroundStyle(.secondary)
+            
+            let closedWidthBinding = Binding<Double>(
+                get: { Double(closedNotchWidth) },
+                set: { newValue in
+                    let clamped = min(max(newValue, closedRange.lowerBound), closedRange.upperBound)
+                    let value = CGFloat(clamped)
+                    if closedNotchWidth != value {
+                        closedNotchWidth = value
+                        NotificationCenter.default.post(name: Notification.Name.notchHeightChanged, object: nil)
                     }
                 }
-                .disabled(enableMinimalisticUI)
-                .settingsHighlight(id: highlightID("Expanded notch width"))
+            )
 
+            Defaults.Toggle(key: .customizePhysicalNotchWidth) {
+                Text("Customize physical notch width")
+            }
+            .onChange(of: customizePhysicalNotchWidth) {
+                NotificationCenter.default.post(name: Notification.Name.notchHeightChanged, object: nil)
+            }
+            .settingsHighlight(id: highlightID("Customize physical notch width"))
+            
+            Slider(
+                value: closedWidthBinding,
+                in: closedRange,
+                step: 5
+            ) {
                 HStack {
-                    Text("\(tabCount) tab\(tabCount == 1 ? "" : "s") enabled · min \(Int(recommendedMin)) px")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text("Closed notch / pill width")
                     Spacer()
-                    Button("Reset Width") {
-                        openNotchWidth = recommendedMin
-                    }
-                    .disabled(abs(openNotchWidth - recommendedMin) < 0.5)
-                    .buttonStyle(.bordered)
+                    Text("\(Int(closedNotchWidth)) px")
+                        .foregroundStyle(.secondary)
                 }
+            }
+            .settingsHighlight(id: highlightID("Closed notch / pill width"))
 
-                let description = enableMinimalisticUI
-                ? String(localized: "Width adjustments apply only to the standard notch layout. Disable Minimalistic UI to edit this value.")
-                : String(localized: "Recommended minimum width adjusts automatically based on the number of enabled tabs.")
+            Slider(
+                value: widthBinding,
+                in: dynamicRange,
+                step: 10
+            ) {
+                HStack {
+                    Text("Expanded notch width")
+                    Spacer()
+                    Text("\(Int(openNotchWidth)) px")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .disabled(enableMinimalisticUI)
+            .settingsHighlight(id: highlightID("Expanded notch width"))
 
-                Text(description)
+            HStack {
+                Text("\(tabCount) tab\(tabCount == 1 ? "" : "s") enabled · min \(Int(recommendedMin)) px")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-            }
-            .onAppear {
-                enforceMinimumNotchWidth()
+                Spacer()
+                Button("Reset Width") {
+                    openNotchWidth = recommendedMin
+                }
+                .disabled(abs(openNotchWidth - recommendedMin) < 0.5)
+                .buttonStyle(.bordered)
             }
         } header: {
             HStack {
-                Text("Notch Width")
+                Text("Notch width")
                 customBadge(text: "Beta")
             }
+        } footer: {
+            Text(enableMinimalisticUI
+                ? String(localized: "Expanded width adjustments apply only to the standard notch layout. Disable Minimalistic UI to edit this value.")
+                : String(localized: "Recommended minimum width adjusts automatically based on the number of enabled tabs."))
+        }
+        .onAppear {
+            enforceMinimumNotchWidth()
         }
     }
 
@@ -5068,7 +5858,181 @@ struct Appearance: View {
     }
 }
 
+
+/// A segmented control styled like the clipboard panel's tab switcher.
+///
+/// `Picker`'s segmented style paints the selection as a flat accent-coloured
+/// rectangle that snaps between segments with no transition, which looks
+/// nothing like the rest of the app. This is the same control the clipboard
+/// panel uses -- a soft track with one rounded selection shape that slides
+/// between segments -- so settings and panels match.
+struct SettingsSegmentedControl<Item: Hashable>: View {
+    let items: [Item]
+    @Binding var selection: Item
+    let label: (Item) -> String
+    /// Segments share the width equally instead of sizing to their text. Used
+    /// where the control is a tab bar rather than a row's right-hand control.
+    var fillsWidth: Bool = false
+
+    @Namespace private var selectionNamespace
+    @State private var hovered: Item?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(items, id: \.self) { item in
+                segment(for: item)
+            }
+        }
+        .padding(2)
+        .background {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Color.primary.opacity(0.06))
+        }
+        // Driven from the value rather than `withAnimation` at the tap, so
+        // only this control animates: a selection changed from anywhere --
+        // a tap, settings search switching segments, a Defaults write from
+        // another window -- slides the same way.
+        .animation(selectionAnimation, value: selection)
+    }
+
+    private var selectionAnimation: Animation { .spring(response: 0.32, dampingFraction: 0.82) }
+
+    @ViewBuilder
+    private func segment(for item: Item) -> some View {
+        let isSelected = selection == item
+        let isHovered = hovered == item
+
+        Button {
+            guard selection != item else { return }
+            // Not `withAnimation`: that would also animate whatever the Form
+            // shows or hides for the new value (the Lock Screen tab swaps
+            // dozens of rows), and on macOS 15 an animated Form row update
+            // loops AppKit's constraint pass until it throws. The slide comes
+            // from `.animation(_:value:)` above.
+            selection = item
+        } label: {
+            Text(label(item))
+                .font(.system(size: 11.5, weight: .medium))
+                .foregroundStyle(isSelected ? Color.white : Color.secondary)
+                .lineLimit(1)
+                .padding(.horizontal, 10)
+                .frame(maxWidth: fillsWidth ? .infinity : nil)
+                .frame(height: 24)
+                .background {
+                    if isSelected {
+                        // The system accent colour, so the control follows
+                        // System Settings > Appearance the way the stock
+                        // segmented picker did.
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.accentColor)
+                            .matchedGeometryEffect(id: "selectedSegment", in: selectionNamespace)
+                    } else if isHovered {
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .fill(Color.primary.opacity(0.07))
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            withAnimation(.easeOut(duration: 0.12)) {
+                if inside {
+                    hovered = item
+                } else if hovered == item {
+                    hovered = nil
+                }
+            }
+        }
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// A settings row whose control is a ``SettingsSegmentedControl``.
+///
+/// Drop-in for `Picker(title, selection:).pickerStyle(.segmented)`: label on
+/// the left, control on the right, same as every other row in the form.
+struct SettingsSegmentedPicker<Item: Hashable>: View {
+    let title: LocalizedStringKey
+    @Binding var selection: Item
+    let items: [Item]
+    let label: (Item) -> String
+
+    init(
+        _ title: LocalizedStringKey,
+        selection: Binding<Item>,
+        items: [Item],
+        label: @escaping (Item) -> String
+    ) {
+        self.title = title
+        self._selection = selection
+        self.items = items
+        self.label = label
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(title)
+            Spacer(minLength: 8)
+            SettingsSegmentedControl(items: items, selection: $selection, label: label)
+        }
+    }
+}
+
+private struct LockScreenWeatherCustomLocationField: View {
+    @Default(.lockScreenWeatherCustomLocationName) private var savedName
+    @State private var query = ""
+    @State private var isSearching = false
+    @State private var didFail = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                TextField("City", text: $query, prompt: Text(savedName.isEmpty ? String(localized: "City") : savedName))
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(search)
+                Button("Set", action: search)
+                    .disabled(isSearching || query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+
+            Text(statusText)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var statusText: String {
+        if isSearching {
+            return String(localized: "Searching…")
+        }
+        if didFail {
+            return String(localized: "No city found with that name.")
+        }
+        if savedName.isEmpty {
+            return String(localized: "Weather uses this city instead of Location Services.")
+        }
+        return String(localized: "Showing weather for \(savedName).")
+    }
+
+    private func search() {
+        let text = query
+        guard !isSearching, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        isSearching = true
+        didFail = false
+        Task { @MainActor in
+            let location = await LockScreenWeatherManager.shared.setCustomLocation(named: text)
+            isSearching = false
+            didFail = location == nil
+            if location != nil {
+                query = ""
+            }
+        }
+    }
+}
+
 struct LockScreenSettings: View {
+    @Default(.showMediaOutputControl) private var showMediaOutputControl
+    @Default(.enableReminderLiveActivity) private var enableReminderLiveActivity
+    @Default(.lockScreenLiveActivityIconStyle) private var lockScreenLiveActivityIconStyle
     @ObservedObject private var calendarManager = CalendarManager.shared
     @ObservedObject private var previewManager = LockScreenWidgetPreviewManager.shared
     @Default(.lockScreenGlassStyle) private var lockScreenGlassStyle
@@ -5083,8 +6047,10 @@ struct LockScreenSettings: View {
     @Default(.enableLockScreenTimerWidget) private var enableLockScreenTimerWidget
     @Default(.enableLockScreenWeatherWidget) private var enableLockScreenWeatherWidget
     @Default(.enableLockScreenFocusWidget) private var enableLockScreenFocusWidget
+    @Default(.siriResponsivenessMode) private var siriResponsivenessMode
     @Default(.lockScreenWeatherWidgetStyle) private var lockScreenWeatherWidgetStyle
     @Default(.lockScreenWeatherProviderSource) private var lockScreenWeatherProviderSource
+    @Default(.lockScreenWeatherUsesCustomLocation) private var lockScreenWeatherUsesCustomLocation
     @Default(.lockScreenWeatherTemperatureUnit) private var lockScreenWeatherTemperatureUnit
     @Default(.lockScreenBatteryShowsCharging) private var lockScreenWeatherShowsCharging
     @Default(.lockScreenBatteryShowsBatteryGauge) private var lockScreenWeatherShowsBatteryGauge
@@ -5107,11 +6073,15 @@ struct LockScreenSettings: View {
     @Default(.lockScreenSelectedCalendarIDs) private var lockScreenSelectedCalendarIDs
     @Default(.lockScreenShowCalendarEventAfterStartEnabled) private var lockScreenShowCalendarEventAfterStartEnabled
     @Default(.lockScreenMusicMergedAirPlayOutput) private var lockScreenMusicMergedAirPlayOutput
+    @Default(.lockScreenWidgetAppearance) private var lockScreenWidgetAppearance
     @ObservedObject private var musicManager = MusicManager.shared
 
     private var isAppleMusicActive: Bool {
         musicManager.bundleIdentifier == "com.apple.Music"
     }
+
+    @EnvironmentObject private var highlightCoordinator: SettingsHighlightCoordinator
+    @State private var visibleSection: LockScreenSettingsSection = .general
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.lockScreen.highlightID(for: title)
@@ -5135,14 +6105,14 @@ struct LockScreenSettings: View {
 
         var title: String {
             switch self {
-            case .mins15: return "15 mins"
-            case .mins30: return "30 mins"
-            case .hour1: return "1 hour"
-            case .hours3: return "3 hours"
-            case .hours6: return "6 hours"
-            case .hours12: return "12 hours"
-            case .restOfDay: return "Rest of the day"
-            case .allTime: return "All time"
+            case .mins15: return String(localized: "15 mins")
+            case .mins30: return String(localized: "30 mins")
+            case .hour1: return String(localized: "1 hour")
+            case .hours3: return String(localized: "3 hours")
+            case .hours6: return String(localized: "6 hours")
+            case .hours12: return String(localized: "12 hours")
+            case .restOfDay: return String(localized: "Rest of the day")
+            case .allTime: return String(localized: "All time")
             }
         }
     }
@@ -5156,9 +6126,9 @@ struct LockScreenSettings: View {
 
         var title: String {
             switch self {
-            case .leading: return "Left"
-            case .center: return "Center"
-            case .trailing: return "Right"
+            case .leading: return String(localized: "Left")
+            case .center: return String(localized: "Center")
+            case .trailing: return String(localized: "Right")
             }
         }
     }
@@ -5193,545 +6163,681 @@ struct LockScreenSettings: View {
     var body: some View {
         Form {
             Section {
-                Defaults.Toggle(key: .enableLockScreenLiveActivity) {
-                    Text("Enable lock screen live activity")
-                }
-                .settingsHighlight(id: highlightID("Enable lock screen live activity"))
-                Defaults.Toggle(key: .enableLockSounds) {
-                    Text("Play lock/unlock sounds")
-                }
-                .settingsHighlight(id: highlightID("Play lock/unlock sounds"))
-            } header: {
-                Text("Live Activity & Feedback")
-            } footer: {
-                Text("Controls whether Dynamic Island mirrors lock/unlock events with its own live activity and audible chimes.")
+                SettingsSegmentedControl(
+                    items: LockScreenSettingsSection.allCases,
+                    selection: $visibleSection,
+                    label: \.title,
+                    fillsWidth: true
+                )
+                .accessibilityLabel("Lock screen settings section")
+                .frame(maxWidth: .infinity)
+                .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+                .listRowBackground(Color.clear)
             }
 
-            Section {
-                Button(previewManager.isPreviewVisible ? "Hide lock screen preview" : "Preview lock screen widgets") {
-                    previewManager.togglePreview()
+            if visibleSection == .general {
+                Section {
+                    Defaults.Toggle(key: .enableLockScreenLiveActivity) {
+                        Text("Enable lock screen live activity")
+                    }
+                    .settingsHighlight(id: highlightID("Enable lock screen live activity"))
+
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Live activity icon")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
+
+                        HStack(spacing: 16) {
+                            Spacer(minLength: 0)
+                            LockScreenIconStyleCard(
+                                title: "Lock",
+                                systemImage: "lock.fill",
+                                isSelected: lockScreenLiveActivityIconStyle.showsLock
+                            ) {
+                                if lockScreenLiveActivityIconStyle.showsLock {
+                                    if lockScreenLiveActivityIconStyle.showsFingerprint {
+                                        lockScreenLiveActivityIconStyle = .fingerprint
+                                    }
+                                } else {
+                                    lockScreenLiveActivityIconStyle = .both
+                                }
+                            }
+                            LockScreenIconStyleCard(
+                                title: "Fingerprint",
+                                systemImage: "touchid",
+                                isSelected: lockScreenLiveActivityIconStyle.showsFingerprint
+                            ) {
+                                if lockScreenLiveActivityIconStyle.showsFingerprint {
+                                    if lockScreenLiveActivityIconStyle.showsLock {
+                                        lockScreenLiveActivityIconStyle = .lock
+                                    }
+                                } else {
+                                    lockScreenLiveActivityIconStyle = .both
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .settingsHighlight(id: highlightID("Live activity icon"))
+
+                    Defaults.Toggle(key: .enableLockSounds) {
+                        Text("Play lock/unlock sounds")
+                    }
+                    .settingsHighlight(id: highlightID("Play lock/unlock sounds"))
+                } header: {
+                    Text("Live Activity & feedback")
+                } footer: {
+                    Text("Select the lock, the fingerprint, or both icons. When the fingerprint is selected, the live activity stays open long enough to complete its unlock animation.")
                 }
-                .buttonStyle(.borderedProminent)
-                .settingsHighlight(id: highlightID("Preview lock screen widgets"))
-            } header: {
-                Text("Preview")
-            } footer: {
-                Text("Opens a transparent preview window with mock data that mirrors the current lock screen widget configuration.")
-            }
 
-            Section {
-                if #available(macOS 26.0, *) {
-                    Picker("Material", selection: $lockScreenGlassStyle) {
-                        ForEach(LockScreenGlassStyle.allCases) { style in
-                            Text(style.rawValue).tag(style)
+                Section {
+                    Picker("Siri detection speed", selection: $siriResponsivenessMode) {
+                        ForEach(SiriResponsivenessMode.allCases) { mode in
+                            VStack(alignment: .leading) {
+                                Text(mode.displayName)
+                                Text(mode.description)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }.tag(mode)
                         }
                     }
-                    .settingsHighlight(id: highlightID("Material"))
-                } else {
-                    Picker("Material", selection: $lockScreenGlassStyle) {
-                        ForEach(LockScreenGlassStyle.allCases) { style in
-                            Text(style.rawValue).tag(style)
-                        }
-                    }
-                    .disabled(true)
-                    .settingsHighlight(id: highlightID("Material"))
-                    Text("Liquid Glass requires macOS 26 or later.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    .settingsHighlight(id: highlightID("Siri detection speed"))
+                } header: {
+                    Text("Siri detection")
+                } footer: {
+                    Text("Higher speeds allow widgets to hide almost instantly when Siri is invoked, but may impact battery life when on battery power.")
                 }
 
-                if lockScreenGlassStyle == .liquid {
-                    Picker("Glass mode", selection: $lockScreenGlassCustomizationMode) {
-                        ForEach(LockScreenGlassCustomizationMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
+                Section {
+                    if #available(macOS 26.0, *) {
+                        Picker("Material", selection: $lockScreenGlassStyle) {
+                            ForEach(LockScreenGlassStyle.allCases) { style in
+                                Text(style.localizedName).tag(style)
+                            }
                         }
-                    }
-                    .pickerStyle(.segmented)
-                    .settingsHighlight(id: highlightID("Glass mode"))
-
-                    if lockScreenGlassCustomizationMode == .customLiquid {
-                        Text("Use the sliders below to pick unique Apple liquid-glass variants for each widget.")
+                        .settingsHighlight(id: highlightID("Material"))
+                    } else {
+                        Picker("Material", selection: $lockScreenGlassStyle) {
+                            ForEach(LockScreenGlassStyle.allCases) { style in
+                                Text(style.localizedName).tag(style)
+                            }
+                        }
+                        .disabled(true)
+                        .settingsHighlight(id: highlightID("Material"))
+                        Text("Liquid Glass requires macOS 26 or later.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
-                } else {
-                    Text("Custom Liquid settings require the Liquid Glass material.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            } header: {
-                Text("Lock Screen Glass")
-            } footer: {
-                Text("Choose the global material mode for lock screen widgets. Custom Liquid unlocks per-widget variant sliders while Standard sticks to the classic frosted/liquid options.")
-            }
 
-            Section {
-                Defaults.Toggle(key: .enableLockScreenMediaWidget) {
-                    Text("Show lock screen media panel")
-                }
-                .settingsHighlight(id: highlightID("Show lock screen media panel"))
-                Defaults.Toggle(key: .lockScreenShowAppIcon) {
-                    Text("Show media app icon")
-                }
-                .disabled(!enableLockScreenMediaWidget)
-                .settingsHighlight(id: highlightID("Show media app icon"))
-                if isAppleMusicActive {
-                    Defaults.Toggle(key: .lockScreenMusicMergedAirPlayOutput) {
-                        Text("Show merged AirPlay and output devices")
-                    }
-                    .disabled(!enableLockScreenMediaWidget)
-                    .settingsHighlight(id: highlightID("Show merged AirPlay and output devices"))
-                }
-                Defaults.Toggle(key: .lockScreenPanelShowsBorder) {
-                    Text("Show panel border")
-                }
-                .disabled(!enableLockScreenMediaWidget)
-                .settingsHighlight(id: highlightID("Show panel border"))
-                if lockScreenGlassCustomizationMode == .customLiquid {
-                    Defaults.Toggle(key: .lockScreenMusicUsesEnhancedLiquidBorder) {
-                        Text("Use enhanced liquid border")
-                    }
-                    .disabled(!enableLockScreenMediaWidget)
-                    .settingsHighlight(id: highlightID("Use enhanced liquid border"))
-                }
-                if lockScreenGlassCustomizationMode == .customLiquid {
-                    variantSlider(
-                        title: "Music panel variant",
-                        value: musicVariantBinding,
-                        currentValue: lockScreenMusicLiquidGlassVariant.rawValue,
-                        isEnabled: enableLockScreenMediaWidget,
-                        highlight: highlightID("Music panel variant")
-                    )
-                } else if lockScreenGlassStyle == .frosted {
-                    Defaults.Toggle(key: .lockScreenPanelUsesBlur) {
-                        Text("Enable media panel blur")
-                    }
-                    .disabled(!enableLockScreenMediaWidget)
-                    .settingsHighlight(id: highlightID("Enable media panel blur"))
-                } else {
-                    blurSettingUnavailableRow
-                        .opacity(enableLockScreenMediaWidget ? 1 : 0.5)
-                        .settingsHighlight(id: highlightID("Enable media panel blur"))
-                }
-                VStack(alignment: .leading, spacing: 4) {
-                    Defaults.Toggle(key: .lockScreenMusicFullscreenArtworkEnabled) {
-                        Text("Fullscreen artwork on right-click")
-                    }
-                    .disabled(!enableLockScreenMediaWidget)
-                    .settingsHighlight(id: highlightID("Fullscreen artwork on right-click"))
-                    Defaults.Toggle(key: .lockScreenUseArtworkLayoutOverFullscreenCanvas) {
-                        Text("Use album art layout over fullscreen canvas")
-                    }
-                    .disabled(!enableLockScreenMediaWidget || !lockScreenMusicFullscreenArtworkEnabled)
-                    .settingsHighlight(id: highlightID("Use album art layout over fullscreen canvas"))
-                    Defaults.Toggle(key: .lockScreenKeepAlbumArtVisibleDuringFullscreenArtwork) {
-                        Text("Keep album art visible during fullscreen artwork")
-                    }
-                    .disabled(!enableLockScreenMediaWidget || !lockScreenMusicFullscreenArtworkEnabled)
-                    .settingsHighlight(id: highlightID("Keep album art visible during fullscreen artwork"))
-                    Text("Right-click the album art on the lock screen to set it as the wallpaper. Right-click again or click the background to restore the original wallpaper. If a canvas is available, Isle can also keep the same album art + player layout on top of the live canvas.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                    if lockScreenGlassStyle == .liquid {
+                        SettingsSegmentedPicker(
+                            "Glass mode",
+                            selection: $lockScreenGlassCustomizationMode,
+                            items: Array(LockScreenGlassCustomizationMode.allCases)
+                        ) { $0.localizedName }
+                        .settingsHighlight(id: highlightID("Glass mode"))
 
-                if !showStandardMediaControls {
-                    Text("Enable Dynamic Island media controls to manage the lock screen panel.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-            } header: {
-                Text("Media Panel")
-            } footer: {
-                Text("Enable and style the media controls that appear above the system clock when the screen is locked.")
-            }
-            .disabled(!showStandardMediaControls)
-            .opacity(showStandardMediaControls ? 1 : 0.5)
-
-            Section {
-                Defaults.Toggle(key: .enableLockScreenTimerWidget) {
-                    Text("Show lock screen timer")
-                }
-                .settingsHighlight(id: highlightID("Show lock screen timer"))
-                Picker("Timer surface", selection: timerSurfaceBinding) {
-                    ForEach(LockScreenTimerSurfaceMode.allCases) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .disabled(!enableLockScreenTimerWidget)
-                .opacity(enableLockScreenTimerWidget ? 1 : 0.5)
-                .settingsHighlight(id: highlightID("Timer surface"))
-
-                if timerGlassModeIsGlass {
-                    Picker("Timer glass material", selection: $lockScreenTimerGlassStyle) {
-                        ForEach(LockScreenGlassStyle.allCases) { style in
-                            Text(style.rawValue).tag(style)
-                        }
-                    }
-                    .disabled(!enableLockScreenTimerWidget)
-                    .opacity(enableLockScreenTimerWidget ? 1 : 0.5)
-                    .settingsHighlight(id: highlightID("Timer glass material"))
-
-                    if lockScreenTimerGlassStyle == .liquid {
-                        Picker("Timer liquid mode", selection: $lockScreenTimerGlassCustomizationMode) {
-                            ForEach(LockScreenGlassCustomizationMode.allCases) { mode in
-                                Text(mode.rawValue).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .disabled(!enableLockScreenTimerWidget)
-                        .opacity(enableLockScreenTimerWidget ? 1 : 0.5)
-                        .settingsHighlight(id: highlightID("Timer liquid mode"))
-
-                        if lockScreenTimerGlassCustomizationMode == .customLiquid {
-                            variantSlider(
-                                title: "Timer widget variant",
-                                value: timerVariantBinding,
-                                currentValue: lockScreenTimerLiquidGlassVariant.rawValue,
-                                isEnabled: enableLockScreenTimerWidget,
-                                highlight: highlightID("Timer widget variant")
-                            )
+                        if lockScreenGlassCustomizationMode == .customLiquid {
+                            Text("Use the sliders below to pick unique Apple liquid-glass variants for each widget.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
                         }
                     } else {
-                        Text("Uses the frosted blur treatment while glass mode is enabled.")
+                        Text("Custom Liquid settings require the Liquid Glass material.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Lock Screen glass")
+                } footer: {
+                    Text("Choose the global material mode for lock screen widgets. Custom Liquid unlocks per-widget variant sliders while Standard sticks to the classic frosted/liquid options.")
+                }
+
+                Section {
+                    Button("Copy Latest Crash Report") {
+                        copyLatestCrashReport()
+                    }
+                } header: {
+                    Text("Diagnostics")
+                } footer: {
+                    Text("Collect the latest crash report to share with the developer when reporting lock screen or overlay issues.")
+                }
+
+            } else {
+                Section {
+                    Button(previewManager.isPreviewVisible ? "Hide lock screen preview" : "Preview lock screen widgets") {
+                        previewManager.togglePreview()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .settingsHighlight(id: highlightID("Preview lock screen widgets"))
+                } header: {
+                    Text("Preview")
+                } footer: {
+                    Text("Opens a transparent preview window with mock data that mirrors the current lock screen widget configuration.")
+                }
+
+                Section {
+                    SettingsSegmentedPicker(
+                        "Widget appearance",
+                        selection: $lockScreenWidgetAppearance,
+                        items: Array(LockScreenWidgetAppearance.allCases)
+                    ) { $0.localizedName }
+                    .settingsHighlight(id: highlightID("Widget appearance"))
+
+                    SettingsSegmentedPicker(
+                        "Widget layout",
+                        selection: $lockScreenWeatherWidgetStyle,
+                        items: Array(LockScreenWeatherWidgetStyle.allCases)
+                    ) { $0.localizedName }
+                    .settingsHighlight(id: highlightID("Widget layout"))
+
+                    if lockScreenWeatherWidgetStyle == .circular {
+                        Text("The circular layout has no room for the location label or sunrise time, and draws the battery gauge as a ring.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+
+                    Defaults.Toggle(key: .lockScreenHideWidgetsDuringScreenSaver) {
+                        Text("Hide widgets during screen saver")
+                    }
+                    .settingsHighlight(id: highlightID("Hide widgets during screen saver"))
+                } header: {
+                    Text("Appearance")
+                } footer: {
+                    Text("Applies to the whole status widget \u{2014} weather, battery, focus, location and the next-event row are all drawn in the chosen appearance and layout. Use Light when the wallpaper is bright so titles and labels stay readable.")
+                }
+
+                Section {
+                    Defaults.Toggle(key: .enableLockScreenMediaWidget) {
+                        Text("Show lock screen media panel")
+                    }
+                    .settingsHighlight(id: highlightID("Show lock screen media panel"))
+                    Defaults.Toggle(key: .lockScreenShowAppIcon) {
+                        Text("Show media app icon")
+                    }
+                    .disabled(!enableLockScreenMediaWidget)
+                    .settingsHighlight(id: highlightID("Show media app icon"))
+                    if isAppleMusicActive {
+                        Defaults.Toggle(key: .lockScreenMusicMergedAirPlayOutput) {
+                            Text("Show merged AirPlay and output devices")
+                        }
+                        .disabled(!enableLockScreenMediaWidget)
+                        .settingsHighlight(id: highlightID("Show merged AirPlay and output devices"))
+                    }
+                    Defaults.Toggle(key: .lockScreenPanelShowsBorder) {
+                        Text("Show panel border")
+                    }
+                    .disabled(!enableLockScreenMediaWidget)
+                    .settingsHighlight(id: highlightID("Show panel border"))
+                    if lockScreenGlassCustomizationMode == .customLiquid {
+                        Defaults.Toggle(key: .lockScreenMusicUsesEnhancedLiquidBorder) {
+                            Text("Use enhanced liquid border")
+                        }
+                        .disabled(!enableLockScreenMediaWidget)
+                        .settingsHighlight(id: highlightID("Use enhanced liquid border"))
+                    }
+                    if lockScreenGlassCustomizationMode == .customLiquid {
+                        variantSlider(
+                            title: "Music panel variant",
+                            value: musicVariantBinding,
+                            currentValue: lockScreenMusicLiquidGlassVariant.rawValue,
+                            isEnabled: enableLockScreenMediaWidget,
+                            highlight: highlightID("Music panel variant"),
+                            preview: AnyView(
+                                LockScreenGlassVariantPreviewCell(variant: $lockScreenMusicLiquidGlassVariant)
+                            )
+                        )
+                    } else if lockScreenGlassStyle == .frosted {
+                        Defaults.Toggle(key: .lockScreenPanelUsesBlur) {
+                            Text("Enable media panel blur")
+                        }
+                        .disabled(!enableLockScreenMediaWidget)
+                        .settingsHighlight(id: highlightID("Enable media panel blur"))
+                    } else {
+                        blurSettingUnavailableRow
+                            .opacity(enableLockScreenMediaWidget ? 1 : 0.5)
+                            .settingsHighlight(id: highlightID("Enable media panel blur"))
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Defaults.Toggle(key: .lockScreenMusicOpensExpanded) {
+                            Text("Open player with large album art")
+                        }
+                        .disabled(!enableLockScreenMediaWidget)
+                        .settingsHighlight(id: highlightID("Open player with large album art"))
+                        Text("Shows the expanded player as soon as the Mac locks, without changing the wallpaper. Click the album art to switch size.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Defaults.Toggle(key: .lockScreenMusicFullscreenArtworkEnabled) {
+                            Text("Fullscreen artwork on right-click")
+                        }
+                        .disabled(!enableLockScreenMediaWidget)
+                        .settingsHighlight(id: highlightID("Fullscreen artwork on right-click"))
+                        Defaults.Toggle(key: .lockScreenUseArtworkLayoutOverFullscreenCanvas) {
+                            Text("Use album art layout over fullscreen canvas")
+                        }
+                        .disabled(!enableLockScreenMediaWidget || !lockScreenMusicFullscreenArtworkEnabled)
+                        .settingsHighlight(id: highlightID("Use album art layout over fullscreen canvas"))
+                        Defaults.Toggle(key: .lockScreenKeepAlbumArtVisibleDuringFullscreenArtwork) {
+                            Text("Keep album art visible during fullscreen artwork")
+                        }
+                        .disabled(!enableLockScreenMediaWidget || !lockScreenMusicFullscreenArtworkEnabled)
+                        .settingsHighlight(id: highlightID("Keep album art visible during fullscreen artwork"))
+                        Text("Right-click the album art on the lock screen to set it as the wallpaper. Right-click again or click the background to restore the original wallpaper. If a canvas is available, Isle can also keep the same album art + player layout on top of the live canvas.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    if !showStandardMediaControls {
+                        Text("Enable Dynamic Island media controls to manage the lock screen panel.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                } else {
-                    Text("Classic mode keeps the original translucent black background.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .opacity(enableLockScreenTimerWidget ? 1 : 0.5)
+                } header: {
+                    Text("Media panel")
+                } footer: {
+                    Text("Enable and style the media controls that appear above the system clock when the screen is locked.")
                 }
-            } header: {
-                Text("Timer Widget")
-            } footer: {
-                Text("Controls the optional timer widget that floats above the media panel, including its classic, frosted, or liquid glass surface independent of the global material setting.")
-            }
+                .disabled(!showStandardMediaControls)
+                .opacity(showStandardMediaControls ? 1 : 0.5)
 
-            Section {
-                Defaults.Toggle(key: .enableLockScreenWeatherWidget) {
-                    Text("Show lock screen weather")
-                }
-                .settingsHighlight(id: highlightID("Show lock screen weather"))
-
-                if enableLockScreenWeatherWidget {
-                    Picker("Layout", selection: $lockScreenWeatherWidgetStyle) {
-                        ForEach(LockScreenWeatherWidgetStyle.allCases) { style in
-                            Text(style.rawValue).tag(style)
-                        }
+                Section {
+                    Defaults.Toggle(key: .enableLockScreenTimerWidget) {
+                        Text("Show lock screen timer")
                     }
-                    .pickerStyle(.segmented)
-                    .settingsHighlight(id: highlightID("Layout"))
+                    .settingsHighlight(id: highlightID("Show lock screen timer"))
+                    SettingsSegmentedPicker(
+                        "Timer surface",
+                        selection: timerSurfaceBinding,
+                        items: Array(LockScreenTimerSurfaceMode.allCases)
+                    ) { $0.localizedName }
+                    .disabled(!enableLockScreenTimerWidget)
+                    .opacity(enableLockScreenTimerWidget ? 1 : 0.5)
+                    .settingsHighlight(id: highlightID("Timer surface"))
 
-                    Picker("Weather data provider", selection: $lockScreenWeatherProviderSource) {
-                        ForEach(LockScreenWeatherProviderSource.allCases) { source in
-                            Text(source.displayName).tag(source)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .settingsHighlight(id: highlightID("Weather data provider"))
-
-                    Picker("Temperature unit", selection: $lockScreenWeatherTemperatureUnit) {
-                        ForEach(LockScreenWeatherTemperatureUnit.allCases) { unit in
-                            Text(unit.rawValue).tag(unit)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .settingsHighlight(id: highlightID("Temperature unit"))
-
-                    Defaults.Toggle(key: .lockScreenWeatherShowsLocation) {
-                        Text("Show location label")
-                    }
-                    .disabled(lockScreenWeatherWidgetStyle == .circular)
-                    .settingsHighlight(id: highlightID("Show location label"))
-
-                    Defaults.Toggle(key: .lockScreenWeatherShowsSunrise) {
-                        Text("Show sunrise time")
-                    }
-                    .disabled(lockScreenWeatherWidgetStyle != .inline)
-                    .settingsHighlight(id: highlightID("Show sunrise time"))
-
-                    Defaults.Toggle(key: .lockScreenWeatherShowsAQI) {
-                        Text("Show AQI widget")
-                    }
-                    .disabled(!lockScreenWeatherProviderSource.supportsAirQuality)
-                    .settingsHighlight(id: highlightID("Show AQI widget"))
-
-                    if lockScreenWeatherShowsAQI && lockScreenWeatherProviderSource.supportsAirQuality {
-                        Picker("Air quality scale", selection: $lockScreenWeatherAQIScale) {
-                            ForEach(LockScreenWeatherAirQualityScale.allCases) { scale in
-                                Text(scale.displayName).tag(scale)
+                    if timerGlassModeIsGlass {
+                        Picker("Timer glass material", selection: $lockScreenTimerGlassStyle) {
+                            ForEach(LockScreenGlassStyle.allCases) { style in
+                                Text(style.localizedName).tag(style)
                             }
                         }
-                        .pickerStyle(.segmented)
-                        .settingsHighlight(id: highlightID("Air quality scale"))
-                    }
+                        .disabled(!enableLockScreenTimerWidget)
+                        .opacity(enableLockScreenTimerWidget ? 1 : 0.5)
+                        .settingsHighlight(id: highlightID("Timer glass material"))
 
-                    if !lockScreenWeatherProviderSource.supportsAirQuality {
-                        Text("Air quality requires the Open Meteo provider.")
+                        if lockScreenTimerGlassStyle == .liquid {
+                            SettingsSegmentedPicker(
+                                "Timer liquid mode",
+                                selection: $lockScreenTimerGlassCustomizationMode,
+                                items: Array(LockScreenGlassCustomizationMode.allCases)
+                            ) { $0.localizedName }
+                            .disabled(!enableLockScreenTimerWidget)
+                            .opacity(enableLockScreenTimerWidget ? 1 : 0.5)
+                            .settingsHighlight(id: highlightID("Timer liquid mode"))
+
+                            if lockScreenTimerGlassCustomizationMode == .customLiquid {
+                                variantSlider(
+                                    title: "Timer widget variant",
+                                    value: timerVariantBinding,
+                                    currentValue: lockScreenTimerLiquidGlassVariant.rawValue,
+                                    isEnabled: enableLockScreenTimerWidget,
+                                    highlight: highlightID("Timer widget variant")
+                                )
+                            }
+                        } else {
+                            Text("Uses the frosted blur treatment while glass mode is enabled.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                    } else {
+                        Text("Classic mode keeps the original translucent black background.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .opacity(enableLockScreenTimerWidget ? 1 : 0.5)
+                    }
+                } header: {
+                    Text("Timer widget")
+                } footer: {
+                    Text("Controls the optional timer widget that floats above the media panel, including its classic, frosted, or liquid glass surface independent of the global material setting.")
+                }
+
+                Section {
+                    Defaults.Toggle(key: .enableLockScreenWeatherWidget) {
+                        Text("Show lock screen weather")
+                    }
+                    .settingsHighlight(id: highlightID("Show lock screen weather"))
+
+                    if enableLockScreenWeatherWidget {
+                        SettingsSegmentedPicker(
+                            "Weather data provider",
+                            selection: $lockScreenWeatherProviderSource,
+                            items: Array(LockScreenWeatherProviderSource.allCases)
+                        ) { $0.displayName }
+                        .settingsHighlight(id: highlightID("Weather data provider"))
+
+                        Defaults.Toggle(key: .lockScreenWeatherUsesCustomLocation) {
+                            Text("Use a custom location")
+                        }
+                        .settingsHighlight(id: highlightID("Use a custom location"))
+
+                        if lockScreenWeatherUsesCustomLocation {
+                            LockScreenWeatherCustomLocationField()
+                        }
+
+                        SettingsSegmentedPicker(
+                            "Temperature unit",
+                            selection: $lockScreenWeatherTemperatureUnit,
+                            items: Array(LockScreenWeatherTemperatureUnit.allCases)
+                        ) { $0.localizedName }
+                        .settingsHighlight(id: highlightID("Temperature unit"))
+
+                        Defaults.Toggle(key: .lockScreenWeatherShowsLocation) {
+                            Text("Show location label")
+                        }
+                        .disabled(lockScreenWeatherWidgetStyle == .circular)
+                        .help(lockScreenWeatherWidgetStyle == .circular ? "Available in the inline layout only." : "")
+                        .settingsHighlight(id: highlightID("Show location label"))
+
+                        Defaults.Toggle(key: .lockScreenWeatherShowsSunrise) {
+                            Text("Show sunrise time")
+                        }
+                        .disabled(lockScreenWeatherWidgetStyle != .inline)
+                        .help(lockScreenWeatherWidgetStyle != .inline ? "Available in the inline layout only." : "")
+                        .settingsHighlight(id: highlightID("Show sunrise time"))
+
+                        Defaults.Toggle(key: .lockScreenWeatherShowsAQI) {
+                            Text("Show AQI widget")
+                        }
+                        .disabled(!lockScreenWeatherProviderSource.supportsAirQuality)
+                        .settingsHighlight(id: highlightID("Show AQI widget"))
+
+                        if lockScreenWeatherShowsAQI && lockScreenWeatherProviderSource.supportsAirQuality {
+                            SettingsSegmentedPicker(
+                                "Air quality scale",
+                                selection: $lockScreenWeatherAQIScale,
+                                items: Array(LockScreenWeatherAirQualityScale.allCases)
+                            ) { $0.displayName }
+                            .settingsHighlight(id: highlightID("Air quality scale"))
+                        }
+
+                        if !lockScreenWeatherProviderSource.supportsAirQuality {
+                            Text("Air quality requires the Open Meteo provider.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Defaults.Toggle(key: .lockScreenWeatherUsesGaugeTint) {
+                            Text("Use colored gauges")
+                        }
+                        .settingsHighlight(id: highlightID("Use colored gauges"))
+
+                        Text("Colors the gauges in the circular layout and the icons in the inline layout.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } header: {
+                    Text("Weather widget")
+                } footer: {
+                    Text("Enable the weather capsule and configure its provider, units, and optional AQI indicator. Its layout is set by \"Widget layout\" under Appearance, which covers the whole status widget.")
+                }
+
+                Section {
+                    Defaults.Toggle(key: .enableLockScreenReminderWidget) {
+                        Text("Show lock screen reminder")
+                    }
+                    .disabled(!enableReminderLiveActivity)
+                    .help(enableReminderLiveActivity ? "" : "Requires the reminder live activity, which is off in the section above.")
+                    .settingsHighlight(id: highlightID("Show lock screen reminder"))
+
+                    if !enableReminderLiveActivity {
+                        Text("The lock screen reminder is produced by the reminder live activity, which is currently off in Live Activities settings.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
 
-                    Defaults.Toggle(key: .lockScreenWeatherUsesGaugeTint) {
-                        Text("Use colored gauges")
+                    SettingsSegmentedPicker(
+                        "Chip color",
+                        selection: $lockScreenReminderChipStyle,
+                        items: Array(LockScreenReminderChipStyle.allCases)
+                    ) { $0.localizedName }
+                    .disabled(!enableLockScreenReminderWidget || !enableReminderLiveActivity)
+                    .settingsHighlight(id: highlightID("Chip color"))
+
+                    SettingsSegmentedPicker(
+                        "Alignment",
+                        selection: $lockScreenReminderWidgetHorizontalAlignment,
+                        items: ReminderAlignmentOption.allCases.map(\.rawValue)
+                    ) { ReminderAlignmentOption(rawValue: $0)?.title ?? $0 }
+                    .disabled(!enableLockScreenReminderWidget || !enableReminderLiveActivity)
+                    .settingsHighlight(id: highlightID("Reminder alignment"))
+
+                    HStack {
+                        Text("Vertical offset")
+                        Slider(
+                            value: $lockScreenReminderWidgetVerticalOffset,
+                            in: -160...160,
+                            step: 2
+                        )
+                        .disabled(!enableLockScreenReminderWidget || !enableReminderLiveActivity)
+                        Text("\(Int(lockScreenReminderWidgetVerticalOffset)) px")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 70, alignment: .trailing)
                     }
-                    .settingsHighlight(id: highlightID("Use colored gauges"))
-                }
-            } header: {
-                Text("Weather Widget")
-            } footer: {
-                Text("Enable the weather capsule and configure its layout, provider, units, and optional battery/AQI indicators.")
-            }
-
-            Section {
-                Defaults.Toggle(key: .enableLockScreenReminderWidget) {
-                    Text("Show lock screen reminder")
-                }
-                .settingsHighlight(id: highlightID("Show lock screen reminder"))
-
-                Picker("Chip color", selection: $lockScreenReminderChipStyle) {
-                    ForEach(LockScreenReminderChipStyle.allCases) { style in
-                        Text(style.rawValue).tag(style)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .disabled(!enableLockScreenReminderWidget)
-                .settingsHighlight(id: highlightID("Chip color"))
-
-                Picker("Alignment", selection: $lockScreenReminderWidgetHorizontalAlignment) {
-                    ForEach(ReminderAlignmentOption.allCases) { option in
-                        Text(option.title).tag(option.rawValue)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .disabled(!enableLockScreenReminderWidget)
-                .settingsHighlight(id: highlightID("Reminder alignment"))
-
-                HStack {
-                    Text("Vertical offset")
-                    Slider(
-                        value: $lockScreenReminderWidgetVerticalOffset,
-                        in: -160...160,
-                        step: 2
-                    )
-                    .disabled(!enableLockScreenReminderWidget)
-                    Text("\(Int(lockScreenReminderWidgetVerticalOffset)) px")
-                        .foregroundStyle(.secondary)
-                        .frame(width: 70, alignment: .trailing)
-                }
-                .settingsHighlight(id: highlightID("Reminder vertical offset"))
-            } header: {
-                Text("Reminder Widget")
-            } footer: {
-                Text("Controls the lock screen reminder chip and its positioning.")
-            }
-
-            if BatteryActivityManager.shared.hasBattery() {
-                Section {
-                    Defaults.Toggle(key: .lockScreenBatteryShowsBatteryGauge) {
-                        Text("Show battery indicator")
-                    }
-                    .settingsHighlight(id: highlightID("Show battery indicator"))
-
-                    if lockScreenWeatherShowsBatteryGauge {
-                        Defaults.Toggle(key: .lockScreenBatteryUsesLaptopSymbol) {
-                            Text("Use MacBook icon when on battery")
-                        }
-                        .settingsHighlight(id: highlightID("Use MacBook icon when on battery"))
-
-                        Defaults.Toggle(key: .lockScreenBatteryShowsCharging) {
-                            Text("Show charging status")
-                        }
-                        .settingsHighlight(id: highlightID("Show charging status"))
-
-                        if lockScreenWeatherShowsCharging {
-                            Defaults.Toggle(key: .lockScreenBatteryShowsChargingPercentage) {
-                                Text("Show charging percentage")
-                            }
-                            .settingsHighlight(id: highlightID("Show charging percentage"))
-                        }
-
-                        Defaults.Toggle(key: .lockScreenBatteryShowsBluetooth) {
-                            Text("Show Bluetooth battery")
-                        }
-                        .settingsHighlight(id: highlightID("Show Bluetooth battery"))
-                    }
+                    .settingsHighlight(id: highlightID("Reminder vertical offset"))
                 } header: {
-                    Text("Battery Widget")
+                    Text("Reminder widget")
                 } footer: {
-                    Text("Enable the battery capsule and configure its layout.")
+                    Text("Controls the lock screen reminder chip and its positioning.")
                 }
-            }
 
-            Section {
-                Defaults.Toggle(key: .enableLockScreenFocusWidget) {
-                    Text("Show focus widget")
+                if BatteryActivityManager.shared.hasBattery() {
+                    Section {
+                        Defaults.Toggle(key: .lockScreenBatteryShowsBatteryGauge) {
+                            Text("Show battery indicator")
+                        }
+                        .settingsHighlight(id: highlightID("Show battery indicator"))
+
+                        if lockScreenWeatherShowsBatteryGauge {
+                            Defaults.Toggle(key: .lockScreenBatteryUsesLaptopSymbol) {
+                                Text("Use MacBook icon when on battery")
+                            }
+                            .settingsHighlight(id: highlightID("Use MacBook icon when on battery"))
+
+                            Defaults.Toggle(key: .lockScreenBatteryShowsCharging) {
+                                Text("Show charging status")
+                            }
+                            .settingsHighlight(id: highlightID("Show charging status"))
+
+                            if lockScreenWeatherShowsCharging {
+                                Defaults.Toggle(key: .lockScreenBatteryShowsChargingPercentage) {
+                                    Text("Show charging percentage")
+                                }
+                                .settingsHighlight(id: highlightID("Show charging percentage"))
+                            }
+
+                            Defaults.Toggle(key: .lockScreenBatteryShowsBluetooth) {
+                                Text("Show Bluetooth battery")
+                            }
+                            .settingsHighlight(id: highlightID("Show Bluetooth battery"))
+                        }
+                    } header: {
+                        Text("Battery widget")
+                    } footer: {
+                        Text("Enable the battery capsule and configure its layout.")
+                    }
                 }
-                .settingsHighlight(id: highlightID("Show focus widget"))
-            } header: {
-                Text("Focus Widget")
-            } footer: {
-                Text("Displays the current Focus state above the weather capsule whenever Focus detection is enabled.")
-            }
 
-            Section {
-                Defaults.Toggle(key: .lockScreenShowCalendarEvent) {
-                    Text("Show next calendar event")
+                Section {
+                    Defaults.Toggle(key: .enableLockScreenFocusWidget) {
+                        Text("Show focus widget")
+                    }
+                    .settingsHighlight(id: highlightID("Show focus widget"))
+                } header: {
+                    Text("Focus widget")
+                } footer: {
+                    Text("Displays the current Focus state above the weather capsule whenever Focus detection is enabled.")
                 }
-                .settingsHighlight(id: highlightID("Show next calendar event"))
 
-                LabeledContent("Show events within the next") {
-                    HStack {
-                        Spacer(minLength: 0)
-                        Picker("", selection: $lockScreenCalendarEventLookaheadWindow) {
-                            ForEach(CalendarLookaheadOption.allCases) { option in
-                                Text(option.title).tag(option.rawValue)
+                Section {
+                    Defaults.Toggle(key: .lockScreenShowCalendarEvent) {
+                        Text("Show next calendar event")
+                    }
+                    .settingsHighlight(id: highlightID("Show next calendar event"))
+
+                    LabeledContent("Show events within the next") {
+                        HStack {
+                            Spacer(minLength: 0)
+                            Picker("", selection: $lockScreenCalendarEventLookaheadWindow) {
+                                ForEach(CalendarLookaheadOption.allCases) { option in
+                                    Text(option.title).tag(option.rawValue)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .disabled(!lockScreenShowCalendarEvent)
+                    .settingsHighlight(id: highlightID("Show events within the next"))
+
+                    Toggle("Show events from all calendars", isOn: Binding(
+                        get: { lockScreenCalendarSelectionMode == "all" },
+                        set: { useAll in
+                            if useAll {
+                                lockScreenCalendarSelectionMode = "all"
+                            } else {
+                                lockScreenCalendarSelectionMode = "selected"
+                                lockScreenSelectedCalendarIDs = Set(calendarManager.eventCalendars.map { $0.id })
                             }
                         }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                }
-                .disabled(!lockScreenShowCalendarEvent)
-                .settingsHighlight(id: highlightID("Show events within the next"))
+                    ))
+                    .disabled(!lockScreenShowCalendarEvent)
+                    .settingsHighlight(id: highlightID("Show events from all calendars"))
 
-                Toggle("Show events from all calendars", isOn: Binding(
-                    get: { lockScreenCalendarSelectionMode == "all" },
-                    set: { useAll in
-                        if useAll {
-                            lockScreenCalendarSelectionMode = "all"
-                        } else {
-                            lockScreenCalendarSelectionMode = "selected"
-                            lockScreenSelectedCalendarIDs = Set(calendarManager.eventCalendars.map { $0.id })
+                    if lockScreenCalendarSelectionMode != "all" {
+                        HStack {
+                            Spacer()
+                            Button("Deselect All") {
+                                lockScreenSelectedCalendarIDs = []
+                            }
+                            .buttonStyle(.link)
                         }
-                    }
-                ))
-                .disabled(!lockScreenShowCalendarEvent)
-                .settingsHighlight(id: highlightID("Show events from all calendars"))
+                        .padding(.top, 2)
 
-                if lockScreenCalendarSelectionMode != "all" {
-                    HStack {
-                        Spacer()
-                        Button("Deselect All") {
-                            lockScreenSelectedCalendarIDs = []
-                        }
-                        .buttonStyle(.link)
-                    }
-                    .padding(.top, 2)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(calendarManager.eventCalendars, id: \.id) { calendar in
-                            Toggle(isOn: Binding(
-                                get: { lockScreenSelectedCalendarIDs.contains(calendar.id) },
-                                set: { isOn in
-                                    if isOn {
-                                        lockScreenSelectedCalendarIDs.insert(calendar.id)
-                                    } else {
-                                        lockScreenSelectedCalendarIDs.remove(calendar.id)
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(calendarManager.eventCalendars, id: \.id) { calendar in
+                                Toggle(isOn: Binding(
+                                    get: { lockScreenSelectedCalendarIDs.contains(calendar.id) },
+                                    set: { isOn in
+                                        if isOn {
+                                            lockScreenSelectedCalendarIDs.insert(calendar.id)
+                                        } else {
+                                            lockScreenSelectedCalendarIDs.remove(calendar.id)
+                                        }
+                                    }
+                                )) {
+                                    HStack(spacing: 8) {
+                                        Circle()
+                                            .fill(Color(calendar.color))
+                                            .frame(width: 8, height: 8)
+                                        Text(calendar.title)
                                     }
                                 }
-                            )) {
-                                HStack(spacing: 8) {
-                                    Circle()
-                                        .fill(Color(calendar.color))
-                                        .frame(width: 8, height: 8)
-                                    Text(calendar.title)
-                                }
                             }
                         }
+                        .padding(.top, 4)
+                        .padding(.leading, 2)
+                        .disabled(!lockScreenShowCalendarEvent)
                     }
-                    .padding(.top, 4)
-                    .padding(.leading, 2)
+
+                    Defaults.Toggle(key: .lockScreenShowCalendarCountdown) {
+                        Text("Show countdown")
+                    }
                     .disabled(!lockScreenShowCalendarEvent)
-                }
+                    .settingsHighlight(id: highlightID("Show countdown"))
 
-                Defaults.Toggle(key: .lockScreenShowCalendarCountdown) {
-                    Text("Show countdown")
-                }
-                .disabled(!lockScreenShowCalendarEvent)
-                .settingsHighlight(id: highlightID("Show countdown"))
-
-                Defaults.Toggle(key: .lockScreenShowCalendarEventEntireDuration) {
-                    Text("Show event for entire duration")
-                }
-                .disabled(!lockScreenShowCalendarEvent)
-                .settingsHighlight(id: highlightID("Show event for entire duration"))
-                .onChange(of: Defaults[.lockScreenShowCalendarEventEntireDuration]) { _, newValue in
-                    if newValue {
-                        Defaults[.lockScreenShowCalendarEventAfterStartEnabled] = false
+                    Defaults.Toggle(key: .lockScreenShowCalendarEventEntireDuration) {
+                        Text("Show event for entire duration")
                     }
-                }
-
-                Defaults.Toggle(
-                    "Hide active event and show next upcoming event",
-                    key: .lockScreenShowCalendarEventAfterStartEnabled
-                )
-                .disabled(!lockScreenShowCalendarEvent || lockScreenShowCalendarEventEntireDuration)
-                .settingsHighlight(id: highlightID("Hide active event and show next upcoming event"))
-
-                LabeledContent("Show event after it starts") {
-                    HStack {
-                        Spacer(minLength: 0)
-                        Picker("", selection: $lockScreenShowCalendarEventAfterStartWindow) {
-                            Text("1 min").tag("1m")
-                            Text("5 mins").tag("5m")
-                            Text("10 mins").tag("10m")
-                            Text("15 mins").tag("15m")
-                            Text("30 mins").tag("30m")
-                            Text("45 mins").tag("45m")
-                            Text("1 hour").tag("1h")
-                            Text("2 hours").tag("2h")
+                    .disabled(!lockScreenShowCalendarEvent)
+                    .settingsHighlight(id: highlightID("Show event for entire duration"))
+                    .onChange(of: Defaults[.lockScreenShowCalendarEventEntireDuration]) { _, newValue in
+                        if newValue {
+                            Defaults[.lockScreenShowCalendarEventAfterStartEnabled] = false
                         }
-                        .labelsHidden()
-                        .pickerStyle(.menu)
                     }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+
+                    Defaults.Toggle(
+                        "Hide active event and show next upcoming event",
+                        key: .lockScreenShowCalendarEventAfterStartEnabled
+                    )
+                    .disabled(!lockScreenShowCalendarEvent || lockScreenShowCalendarEventEntireDuration)
+                    .settingsHighlight(id: highlightID("Hide active event and show next upcoming event"))
+
+                    LabeledContent("Show event after it starts") {
+                        HStack {
+                            Spacer(minLength: 0)
+                            Picker("", selection: $lockScreenShowCalendarEventAfterStartWindow) {
+                                Text("1 min").tag("1m")
+                                Text("5 mins").tag("5m")
+                                Text("10 mins").tag("10m")
+                                Text("15 mins").tag("15m")
+                                Text("30 mins").tag("30m")
+                                Text("45 mins").tag("45m")
+                                Text("1 hour").tag("1h")
+                                Text("2 hours").tag("2h")
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.menu)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                    }
+                    .disabled(!lockScreenShowCalendarEvent || lockScreenShowCalendarEventEntireDuration || !lockScreenShowCalendarEventAfterStartEnabled)
+
+                    Text("Turn off 'Show event for entire duration' to use the post-start duration option.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+
+                    Defaults.Toggle(key: .lockScreenShowCalendarTimeRemaining) {
+                        Text("Show time remaining")
+                    }
+                    .disabled(!lockScreenShowCalendarEvent)
+                    .settingsHighlight(id: highlightID("Show time remaining"))
+
+                    Defaults.Toggle(key: .lockScreenShowCalendarStartTimeAfterBegins) {
+                        Text("Show start time after event begins")
+                    }
+                    .disabled(!lockScreenShowCalendarEvent)
+                    .settingsHighlight(id: highlightID("Show start time after event begins"))
+                } header: {
+                    Text("Calendar widget")
+                } footer: {
+                    Text("Displays your next upcoming calendar event above or below the weather capsule. Calendar selection here is independent from the Dynamic Island calendar filter.")
                 }
-                .disabled(!lockScreenShowCalendarEvent || lockScreenShowCalendarEventEntireDuration || !lockScreenShowCalendarEventAfterStartEnabled)
 
-                Text("Turn off 'Show event for entire duration' to use the post-start duration option.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                LockScreenPositioningControls()
 
-                Defaults.Toggle(key: .lockScreenShowCalendarTimeRemaining) {
-                    Text("Show time remaining")
-                }
-                .disabled(!lockScreenShowCalendarEvent)
-                .settingsHighlight(id: highlightID("Show time remaining"))
-
-                Defaults.Toggle(key: .lockScreenShowCalendarStartTimeAfterBegins) {
-                    Text("Show start time after event begins")
-                }
-                .disabled(!lockScreenShowCalendarEvent)
-                .settingsHighlight(id: highlightID("Show start time after event begins"))
-            } header: {
-                Text("Calendar Widget")
-            } footer: {
-                Text("Displays your next upcoming calendar event above or below the weather capsule. Calendar selection here is independent from the Dynamic Island calendar filter.")
-            }
-
-            LockScreenPositioningControls()
-
-            Section {
-                Button("Copy Latest Crash Report") {
-                    copyLatestCrashReport()
-                }
-            } header: {
-                Text("Diagnostics")
-            } footer: {
-                Text("Collect the latest crash report to share with the developer when reporting lock screen or overlay issues.")
             }
         }
         .onAppear(perform: enforceLockScreenGlassConsistency)
         .onChange(of: lockScreenGlassStyle) { _, _ in enforceLockScreenGlassConsistency() }
         .onChange(of: lockScreenGlassCustomizationMode) { _, _ in enforceLockScreenGlassConsistency() }
+        // A search result can name a control on the segment that is not
+        // showing, which would otherwise open this tab on the wrong one and
+        // scroll to nothing.
+        .onReceive(highlightCoordinator.$pendingScrollRequest.compactMap { $0 }) { request in
+            guard request.tab == .lockScreen,
+                  let wanted = SettingsSearchIndex.lockScreenSection(forHighlightID: request.id),
+                  visibleSection != wanted else { return }
+            visibleSection = wanted
+        }
         .navigationTitle("Lock Screen")
     }
 }
@@ -5759,7 +6865,7 @@ extension LockScreenSettings {
 
     @ViewBuilder
     private func variantSlider(
-        title: String,
+        title: LocalizedStringKey,
         value: Binding<Double>,
         currentValue: Int,
         isEnabled: Bool,
@@ -5784,6 +6890,60 @@ extension LockScreenSettings {
         .settingsHighlight(id: highlight)
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.4)
+    }
+}
+
+private struct LockScreenIconStyleCard: View {
+    let title: LocalizedStringKey
+    let systemImage: String
+    let isSelected: Bool
+    let action: () -> Void
+
+    @State private var isHovering = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 8) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(backgroundColor)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 12)
+                                .strokeBorder(borderColor, lineWidth: isSelected ? 2 : 1)
+                        }
+
+                    Image(systemName: systemImage)
+                        .font(.system(size: 13, weight: .semibold))
+                        .symbolRenderingMode(.hierarchical)
+                }
+                .frame(width: 72, height: 50)
+
+                Text(title)
+                    .font(.caption)
+                    .fontWeight(.medium)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            withAnimation(.easeInOut(duration: 0.2)) {
+                isHovering = hovering
+            }
+        }
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var backgroundColor: Color {
+        if isSelected { return Color.accentColor.opacity(0.12) }
+        if isHovering { return Color.primary.opacity(0.05) }
+        return Color(nsColor: .controlBackgroundColor)
+    }
+
+    private var borderColor: Color {
+        if isSelected { return Color.accentColor }
+        if isHovering { return Color.primary.opacity(0.1) }
+        return Color.clear
     }
 }
 
@@ -5844,7 +7004,8 @@ private struct LockScreenPositioningControls: View {
     @Default(.lockScreenMusicPanelWidth) private var musicWidth
     @Default(.lockScreenTimerWidgetWidth) private var timerWidth
     private let offsetRange: ClosedRange<Double> = -160...160
-    private let musicWidthRange: ClosedRange<Double> = 320...Double(LockScreenMusicPanel.defaultCollapsedWidth)
+    // Upper bound sits above the default so the panel can still be widened.
+    private let musicWidthRange: ClosedRange<Double> = 320...460
     private let timerWidthRange: ClosedRange<Double> = 320...LockScreenTimerWidget.defaultWidth
 
     var body: some View {
@@ -5945,9 +7106,10 @@ private struct LockScreenPositioningControls: View {
                 Spacer()
             }
 
-            Divider()
-                .padding(.vertical, 8)
-
+            // No Divider here: a Section lays each child out as its own row,
+            // and a Divider in a row draws across the row's axis -- a short
+            // vertical tick with an empty row's worth of space around it,
+            // sitting just above the separator the Form already draws.
             VStack(alignment: .leading, spacing: 16) {
                 widthSlider(
                     title: String(localized: "Media Panel Width"),
@@ -5968,9 +7130,9 @@ private struct LockScreenPositioningControls: View {
                 )
             }
         } header: {
-            Text("Lock Screen Positioning")
+            Text("Lock Screen positioning")
         } footer: {
-            Text("Drag the previews to adjust vertical placement. Positive values lift the panel; negative values lower it. Use the width sliders below to narrow the media and timer widgets without exceeding their default size. Changes apply instantly while the widgets are visible.")
+            Text("Drag the previews to adjust vertical placement. Positive values lift the panel; negative values lower it. Use the width sliders below to size the media and timer widgets \u{2014} the media panel can go wider than its default as well as narrower, while the timer stops at its default width. Changes apply instantly while the widgets are visible.")
                 .textCase(nil)
         }
     }
@@ -6156,15 +7318,15 @@ private struct LockScreenPositioningPreview: View {
 
                 weatherPanel(size: weatherSize)
                     .position(x: centerX, y: weatherBaseY - CGFloat(weatherOffset))
-                    .gesture(weatherDragGesture(in: screenRect, baseY: weatherBaseY, panelSize: weatherSize))
+                    .gesture(weatherDragGesture(in: screenRect, baseY: weatherBaseY))
 
                 timerPanel(size: timerSize)
                     .position(x: centerX, y: timerBaseY - CGFloat(timerOffset))
-                    .gesture(timerDragGesture(in: screenRect, baseY: timerBaseY, panelSize: timerSize))
+                    .gesture(timerDragGesture(in: screenRect, baseY: timerBaseY))
 
                 musicPanel(size: musicSize)
                     .position(x: centerX, y: musicBaseY - CGFloat(musicOffset))
-                    .gesture(musicDragGesture(in: screenRect, baseY: musicBaseY, panelSize: musicSize))
+                    .gesture(musicDragGesture(in: screenRect, baseY: musicBaseY))
             }
         }
         .animation(.interactiveSpring(response: 0.3, dampingFraction: 0.82), value: weatherOffset)
@@ -6245,7 +7407,7 @@ private struct LockScreenPositioningPreview: View {
             .shadow(color: Color.orange.opacity(0.3), radius: 12, x: 0, y: 8)
     }
 
-    private func weatherDragGesture(in screenRect: CGRect, baseY: CGFloat, panelSize: CGSize) -> some Gesture {
+    private func weatherDragGesture(in screenRect: CGRect, baseY: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 if !isWeatherDragging {
@@ -6257,7 +7419,6 @@ private struct LockScreenPositioningPreview: View {
                 weatherOffset = clampedOffset(
                     proposed,
                     baseCenterY: baseY,
-                    panelHeight: panelSize.height,
                     screenRect: screenRect
                 )
             }
@@ -6266,7 +7427,7 @@ private struct LockScreenPositioningPreview: View {
             }
     }
 
-    private func musicDragGesture(in screenRect: CGRect, baseY: CGFloat, panelSize: CGSize) -> some Gesture {
+    private func musicDragGesture(in screenRect: CGRect, baseY: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 if !isMusicDragging {
@@ -6278,7 +7439,6 @@ private struct LockScreenPositioningPreview: View {
                 musicOffset = clampedOffset(
                     proposed,
                     baseCenterY: baseY,
-                    panelHeight: panelSize.height,
                     screenRect: screenRect
                 )
             }
@@ -6287,7 +7447,7 @@ private struct LockScreenPositioningPreview: View {
             }
     }
 
-    private func timerDragGesture(in screenRect: CGRect, baseY: CGFloat, panelSize: CGSize) -> some Gesture {
+    private func timerDragGesture(in screenRect: CGRect, baseY: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { value in
                 if !isTimerDragging {
@@ -6299,7 +7459,6 @@ private struct LockScreenPositioningPreview: View {
                 timerOffset = clampedOffset(
                     proposed,
                     baseCenterY: baseY,
-                    panelHeight: panelSize.height,
                     screenRect: screenRect
                 )
             }
@@ -6311,12 +7470,21 @@ private struct LockScreenPositioningPreview: View {
     private func clampedOffset(
         _ proposed: Double,
         baseCenterY: CGFloat,
-        panelHeight: CGFloat,
         screenRect: CGRect
     ) -> Double {
-        let halfHeight = panelHeight / 2
-        let minCenterY = screenRect.minY + halfHeight
-        let maxCenterY = screenRect.maxY - halfHeight
+        // Keep the widget's centre on screen rather than the whole of it.
+        //
+        // These boxes are rough stand-ins, and the music one is drawn at 34% of
+        // the screen height where the real panel is nearer 18% (180pt). Holding
+        // the whole box inside the screen therefore clamped against a size the
+        // panel does not have: the music widget sits at 78% of the height, so
+        // it ran out of travel about 10pt down, well short of the +/-160pt the
+        // setting itself allows. Letting a widget overhang the edge it is being
+        // pushed towards costs nothing -- the outer clamp below is still the
+        // real limit -- and it is honest, since the panel can be positioned
+        // past the visible area at runtime too.
+        let minCenterY = screenRect.minY
+        let maxCenterY = screenRect.maxY
         let proposedCenter = baseCenterY - CGFloat(proposed)
         let clampedCenter = min(max(proposedCenter, minCenterY), maxCenterY)
         let derivedOffset = Double(baseCenterY - clampedCenter)
@@ -6334,8 +7502,8 @@ private func copyLatestCrashReport() {
 
         guard let latestCrash = crashFiles.sorted(by: >).first else {
             let alert = NSAlert()
-            alert.messageText = "No Crash Reports Found"
-            alert.informativeText = "No crash reports found for DynamicIsland"
+            alert.messageText = String(localized: "No Crash Reports Found")
+            alert.informativeText = String(localized: "No crash reports found for DynamicIsland")
             alert.alertStyle = .informational
             alert.runModal()
             return
@@ -6348,14 +7516,14 @@ private func copyLatestCrashReport() {
         NSPasteboard.general.setString(crashContent, forType: .string)
 
         let alert = NSAlert()
-        alert.messageText = "Crash Report Copied"
-        alert.informativeText = "Crash report '\(latestCrash)' has been copied to clipboard"
+        alert.messageText = String(localized: "Crash Report Copied")
+        alert.informativeText = String(localized: "Crash report '\(latestCrash)' has been copied to clipboard")
         alert.alertStyle = .informational
         alert.runModal()
     } catch {
         let alert = NSAlert()
-        alert.messageText = "Error"
-        alert.informativeText = "Failed to read crash reports: \(error.localizedDescription)"
+        alert.messageText = String(localized: "Error")
+        alert.informativeText = String(localized: "Failed to read crash reports: \(error.localizedDescription)")
         alert.alertStyle = .warning
         alert.runModal()
     }
@@ -6367,6 +7535,7 @@ struct Shortcuts: View {
     @Default(.enableShortcuts) var enableShortcuts
     @Default(.enableStatsFeature) var enableStatsFeature
     @Default(.enableColorPickerFeature) var enableColorPickerFeature
+    @Default(.enableCaffeinate) var enableCaffeinateFeature
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.shortcuts.highlightID(for: title)
@@ -6402,8 +7571,33 @@ struct Shortcuts: View {
                 }
 
                 Section {
+                    VStack(alignment: .leading) {
+                        KeyboardShortcuts.Recorder("Toggle Keep Awake:", name: .toggleCaffeinate)
+                            .disabled(!enableShortcuts || !enableCaffeinateFeature)
+                        if !enableCaffeinateFeature {
+                            Text("Keep Awake is disabled")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .padding(.top, 2)
+                        }
+                    }
+                } header: {
+                    Text("Keep Awake")
+                } footer: {
+                    Text("Starts the default duration set in General, or ends a running session.")
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                }
+
+                Section {
                     KeyboardShortcuts.Recorder("Toggle Notch Open:", name: .toggleNotchOpen)
                         .disabled(!enableShortcuts)
+                    Defaults.Toggle(key: .autoCloseNotchOpenedByShortcut) {
+                        Text("Close automatically after 3 seconds")
+                    }
+                    .disabled(!enableShortcuts)
+                    .settingsHighlight(id: highlightID("Close automatically after 3 seconds"))
                 } header: {
                     Text("Navigation")
                 } footer: {
@@ -6453,10 +7647,16 @@ struct Shortcuts: View {
                 } header: {
                     Text("Clipboard")
                 } footer: {
-                    Text("Opens the clipboard history panel. Default is Cmd+Shift+C (similar to Windows+V on PC). Only works when clipboard feature is enabled.")
-                        .multilineTextAlignment(.trailing)
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
+                    Group {
+                        if let shortcut = boundShortcutDescription(for: .clipboardHistoryPanel) {
+                            Text("Opens the clipboard history panel, currently \(shortcut). Only works when clipboard feature is enabled.")
+                        } else {
+                            Text("Opens the clipboard history panel. No shortcut is set. Only works when clipboard feature is enabled.")
+                        }
+                    }
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(.secondary)
+                    .font(.caption)
                 }
 
                 Section {
@@ -6474,7 +7674,7 @@ struct Shortcuts: View {
                         Spacer()
                     }
                 } header: {
-                    Text("AI Assistant")
+                    Text("AI assistant")
                 } footer: {
                     Text("Opens the AI assistant panel for file analysis and conversation. Default is Cmd+Shift+A. Only works when screen assistant feature is enabled.")
                         .multilineTextAlignment(.trailing)
@@ -6520,7 +7720,7 @@ struct Shortcuts: View {
                         Spacer()
                     }
                 } header: {
-                    Text("Color Picker")
+                    Text("Color picker")
                 } footer: {
                     Text("Opens the color picker panel for screen color capture. Default is Cmd+Shift+P. Only works when color picker feature is enabled.")
                         .multilineTextAlignment(.trailing)
@@ -6566,7 +7766,7 @@ func comingSoonTag() -> some View {
 }
 
 func customBadge(text: String) -> some View {
-    Text(text)
+    Text(LocalizedStringKey(text))
         .foregroundStyle(.secondary)
         .font(.footnote.bold())
         .padding(.vertical, 3)
@@ -6605,6 +7805,8 @@ func warningBadge(_ text: String, _ description: String) -> some View {
 }
 
 struct TimerSettings: View {
+    @Default(.timerAlertDurationSeconds) private var alertDurationSeconds
+    @Default(.timerAlertRepeatIntervalMinutes) private var alertRepeatIntervalMinutes
     @ObservedObject private var coordinator = DynamicIslandViewCoordinator.shared
     @Default(.enableTimerFeature) var enableTimerFeature
     @Default(.timerPresets) private var timerPresets
@@ -6618,6 +7820,7 @@ struct TimerSettings: View {
     @Default(.timerControlWindowEnabled) private var controlWindowEnabled
     @Default(.mirrorSystemTimer) private var mirrorSystemTimer
     @Default(.timerDisplayMode) private var timerDisplayMode
+    @Default(.timerInputStyle) private var timerInputStyle
     @Default(.enableLockScreenTimerWidget) private var enableLockScreenTimerWidget
     @Default(.lockScreenTimerWidgetUsesBlur) private var timerGlassModeIsGlass
     @Default(.lockScreenTimerGlassStyle) private var lockScreenTimerGlassStyle
@@ -6687,22 +7890,25 @@ struct TimerSettings: View {
                 .help("Shows the system Clock timer in the notch when available. Requires Accessibility permission to read the status item.")
                 .settingsHighlight(id: highlightID("Mirror macOS Clock timers"))
 
-                Picker("Timer controls appear as", selection: $timerDisplayMode) {
-                    ForEach(TimerDisplayMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
+                SettingsSegmentedPicker(
+                    "Timer controls appear as",
+                    selection: $timerDisplayMode,
+                    items: Array(TimerDisplayMode.allCases)
+                ) { $0.displayName }
                 .help(timerDisplayMode.description)
                 .settingsHighlight(id: highlightID("Timer controls appear as"))
             }
         } header: {
-            Text("Timer Feature")
+            Text("Timer feature")
         } footer: {
-            Text("Control timer availability, live activity behaviour, and whether the app mirrors timers started from the macOS Clock app.")
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Control timer availability, live activity behaviour, and whether the app mirrors timers started from the macOS Clock app.")
+                Text("Mirroring Clock timers reads the system log, so macOS may ask for Developer Tools access.")
+            }
         }
     }
 
+    /// Groups the enabled timer settings, including the repeat-alert controls.
     @ViewBuilder
     private var timerConfigurationSections: some View {
         Group {
@@ -6711,16 +7917,7 @@ struct TimerSettings: View {
             appearanceSection
             timerPresetsSection
             timerSoundSection
-        }
-        .onAppear {
-            if showsLabel {
-                controlWindowEnabled = false
-            }
-        }
-        .onChange(of: showsLabel) { _, show in
-            if show {
-                controlWindowEnabled = false
-            }
+            timerAlertSection
         }
     }
 
@@ -6731,12 +7928,11 @@ struct TimerSettings: View {
                 Text("Show lock screen timer widget")
             }
             .settingsHighlight(id: highlightID("Show lock screen timer widget"))
-            Picker("Timer surface", selection: timerSurfaceBinding) {
-                ForEach(LockScreenTimerSurfaceMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
+            SettingsSegmentedPicker(
+                "Timer surface",
+                selection: timerSurfaceBinding,
+                items: Array(LockScreenTimerSurfaceMode.allCases)
+            ) { $0.localizedName }
             .disabled(!enableLockScreenTimerWidget)
             .opacity(enableLockScreenTimerWidget ? 1 : 0.5)
             .settingsHighlight(id: highlightID("Timer surface"))
@@ -6744,7 +7940,7 @@ struct TimerSettings: View {
             if timerGlassModeIsGlass {
                 Picker("Timer glass material", selection: $lockScreenTimerGlassStyle) {
                     ForEach(LockScreenGlassStyle.allCases) { style in
-                        Text(style.rawValue).tag(style)
+                        Text(style.localizedName).tag(style)
                     }
                 }
                 .disabled(!enableLockScreenTimerWidget)
@@ -6752,12 +7948,11 @@ struct TimerSettings: View {
                 .settingsHighlight(id: highlightID("Timer glass material"))
 
                 if lockScreenTimerGlassStyle == .liquid {
-                    Picker("Timer liquid mode", selection: $lockScreenTimerGlassCustomizationMode) {
-                        ForEach(LockScreenGlassCustomizationMode.allCases) { mode in
-                            Text(mode.rawValue).tag(mode)
-                        }
-                    }
-                    .pickerStyle(.segmented)
+                    SettingsSegmentedPicker(
+                        "Timer liquid mode",
+                        selection: $lockScreenTimerGlassCustomizationMode,
+                        items: Array(LockScreenGlassCustomizationMode.allCases)
+                    ) { $0.localizedName }
                     .disabled(!enableLockScreenTimerWidget)
                     .opacity(enableLockScreenTimerWidget ? 1 : 0.5)
                     .settingsHighlight(id: highlightID("Timer liquid mode"))
@@ -6791,7 +7986,7 @@ struct TimerSettings: View {
                     .opacity(enableLockScreenTimerWidget ? 1 : 0.5)
             }
         } header: {
-            Text("Lock Screen Integration")
+            Text("Lock Screen integration")
         } footer: {
             Text("Mirrors the toggle found under Lock Screen settings so timer-specific workflows can enable or disable the widget without switching tabs.")
         }
@@ -6822,7 +8017,7 @@ struct TimerSettings: View {
             .onChange(of: customMinutes) { _, _ in updateCustomDuration() }
             .onChange(of: customSeconds) { _, _ in updateCustomDuration() }
         } header: {
-            Text("Custom Timer")
+            Text("Custom timer")
         } footer: {
             Text("This duration powers the \"Custom\" option inside the timer popover for quick access.")
         }
@@ -6831,12 +8026,11 @@ struct TimerSettings: View {
     @ViewBuilder
     private var appearanceSection: some View {
         Section {
-            Picker("Timer tint", selection: $colorMode) {
-                ForEach(TimerIconColorMode.allCases) { mode in
-                    Text(mode.displayName).tag(mode)
-                }
-            }
-            .pickerStyle(.segmented)
+            SettingsSegmentedPicker(
+                "Timer tint",
+                selection: $colorMode,
+                items: Array(TimerIconColorMode.allCases)
+            ) { $0.displayName }
             .settingsHighlight(id: highlightID("Timer tint"))
 
             if colorMode == .solid {
@@ -6844,22 +8038,28 @@ struct TimerSettings: View {
                     .settingsHighlight(id: highlightID("Solid colour"))
             }
 
+            SettingsSegmentedPicker(
+                "Custom timer style",
+                selection: $timerInputStyle,
+                items: Array(TimerInputStyle.allCases)
+            ) { $0.displayName }
+            .settingsHighlight(id: highlightID("Custom timer style"))
+
             Toggle("Show timer name", isOn: $showsLabel)
             Toggle("Show countdown", isOn: $showsCountdown)
             Toggle("Show progress", isOn: $showsProgress)
             Toggle("Show preset list in timer tab", isOn: $showTimerPresetsInNotchTab)
                 .settingsHighlight(id: highlightID("Show preset list in timer tab"))
 
-            Toggle("Show floating pause/stop controls", isOn: $controlWindowEnabled)
-                .disabled(showsLabel)
-                .help("These controls sit beside the notch while a timer runs. They require the timer name to stay hidden for spacing.")
+            Toggle("Show pause/stop controls in the notch", isOn: $controlWindowEnabled)
+                .help("Pause and stop buttons appear inline inside the notch while a timer runs.")
+                .settingsHighlight(id: highlightID("Show pause/stop controls in the notch"))
 
-            Picker("Progress style", selection: $progressStyle) {
-                ForEach(TimerProgressStyle.allCases) { style in
-                    Text(style.rawValue).tag(style)
-                }
-            }
-            .pickerStyle(.segmented)
+            SettingsSegmentedPicker(
+                "Progress style",
+                selection: $progressStyle,
+                items: Array(TimerProgressStyle.allCases)
+            ) { $0.localizedName }
             .disabled(!showsProgress)
             .settingsHighlight(id: highlightID("Progress style"))
         } header: {
@@ -6904,7 +8104,7 @@ struct TimerSettings: View {
                 }
             }
         } header: {
-            Text("Timer Presets")
+            Text("Timer presets")
         } footer: {
             Text("Presets show up inside the timer popover with the configured name, duration, and accent colour. Reorder them to change the display order.")
         }
@@ -6939,9 +8139,72 @@ struct TimerSettings: View {
                 .disabled(UserDefaults.standard.string(forKey: "customTimerSoundPath") == nil)
             }
         } header: {
-            Text("Timer Sound")
+            Text("Timer sound")
         } footer: {
             Text("Select a custom sound to play when a timer ends. Supported formats include MP3, M4A, WAV, and AIFF.")
+        }
+    }
+
+    /// Bounds the saved ring duration before showing its minute and second components.
+    private var duration: Int {
+        min(3600, max(1, alertDurationSeconds))
+    }
+
+    /// Edits ring minutes while preserving the saved seconds component.
+    private var minutesBinding: Binding<Int> {
+        Binding(
+            get: { duration / 60 },
+            set: { alertDurationSeconds = min(3600, max(1, $0 * 60 + duration % 60)) }
+        )
+    }
+
+    /// Edits ring seconds while preserving the saved minutes component.
+    private var secondsBinding: Binding<Int> {
+        Binding(
+            get: { duration % 60 },
+            set: { alertDurationSeconds = min(3600, max(1, duration / 60 * 60 + $0)) }
+        )
+    }
+
+    /// Bounds and edits the silent interval in whole minutes.
+    private var intervalBinding: Binding<Int> {
+        Binding(
+            get: { min(1440, max(1, alertRepeatIntervalMinutes)) },
+            set: { alertRepeatIntervalMinutes = min(1440, max(1, $0)) }
+        )
+    }
+
+    /// Excludes a zero-length ring and values beyond one hour.
+    private var secondsRange: ClosedRange<Int> {
+        if duration / 60 == 60 { return 0...0 }
+        return duration / 60 == 0 ? 1...59 : 0...59
+    }
+
+    /// Presents ring duration and repeat interval using existing timer controls.
+    private var timerAlertSection: some View {
+        Section {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Ring duration")
+                HStack(spacing: 16) {
+                    TimerPresetComponentControl(title: String(localized: "Minutes"), value: minutesBinding, range: 0...60)
+                    TimerPresetComponentControl(title: String(localized: "Seconds"), value: secondsBinding, range: secondsRange)
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.vertical, 4)
+
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Remind again after")
+                HStack {
+                    TimerPresetComponentControl(title: String(localized: "Minutes"), value: intervalBinding, range: 1...1440)
+                    Spacer(minLength: 0)
+                }
+            }
+            .padding(.vertical, 4)
+        } header: {
+            Text("Timer alerts")
+        } footer: {
+            Text("When an Isle timer ends, it rings for the selected duration, then stays silent for the selected interval. This repeats until you stop the timer. Changes also apply to an active reminder.")
         }
     }
 
@@ -7003,7 +8266,7 @@ struct TimerSettings: View {
 
     private func selectCustomTimerSound() {
         let panel = NSOpenPanel()
-        panel.title = "Select Timer Sound"
+        panel.title = String(localized: "Select Timer Sound")
         panel.allowedContentTypes = [.audio]
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
@@ -7211,6 +8474,10 @@ private struct TimerPresetComponentControl: View {
 struct StatsSettings: View {
     @ObservedObject var statsManager = StatsManager.shared
     @Default(.enableStatsFeature) var enableStatsFeature
+    @Default(.enableLLMUsageFeature) var enableLLMUsageFeature
+    @Default(.enableNewAPIProvider) var enableNewAPIProvider
+    @Default(.enableOpenRouterProvider) var enableOpenRouterProvider
+    @Default(.enableDeepSeekProvider) var enableDeepSeekProvider
     @Default(.statsStopWhenNotchCloses) var statsStopWhenNotchCloses
     @Default(.statsUpdateInterval) var statsUpdateInterval
     @Default(.showCpuGraph) var showCpuGraph
@@ -7219,6 +8486,18 @@ struct StatsSettings: View {
     @Default(.showNetworkGraph) var showNetworkGraph
     @Default(.showDiskGraph) var showDiskGraph
     @Default(.cpuTemperatureUnit) var cpuTemperatureUnit
+    @State private var newAPIAccounts = Defaults[.newAPIAccounts]
+    @Default(.openRouterUsageAnalytics) var openRouterUsageAnalytics
+    @State private var openRouterAPIKey = ""
+    @State private var hasOpenRouterKey = false
+    @State private var isNewAPIEditorPresented = false
+    @State private var editingNewAPIAccount: NewAPIAccount?
+    @State private var accountPendingDeletion: NewAPIAccount?
+    @State private var newAPIAccountErrorMessage: String?
+    @State private var openRouterErrorMessage: String?
+    @State private var deepSeekAPIKey = ""
+    @State private var hasDeepSeekKey = false
+    @State private var deepSeekErrorMessage: String?
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.stats.highlightID(for: title)
@@ -7243,6 +8522,64 @@ struct StatsSettings: View {
         !statsStopWhenNotchCloses && statsUpdateInterval <= 5
     }
 
+    private func saveOpenRouterKey() {
+        let trimmed = openRouterAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            openRouterErrorMessage = String(localized: "Enter an OpenRouter API key.")
+            return
+        }
+        do {
+            try OpenRouterKeychain.save(trimmed)
+            openRouterAPIKey = ""
+            hasOpenRouterKey = true
+            openRouterErrorMessage = nil
+            LLMUsageManager.shared.refreshAll(force: true)
+        } catch {
+            openRouterErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func deleteOpenRouterKey() {
+        do {
+            try OpenRouterKeychain.delete()
+            openRouterAPIKey = ""
+            hasOpenRouterKey = false
+            openRouterErrorMessage = nil
+            LLMUsageManager.shared.refreshAll(force: true)
+        } catch {
+            openRouterErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func saveDeepSeekKey() {
+        let trimmed = deepSeekAPIKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            deepSeekErrorMessage = String(localized: "Enter a DeepSeek API key.")
+            return
+        }
+        do {
+            try DeepSeekKeychain.save(trimmed)
+            deepSeekAPIKey = ""
+            hasDeepSeekKey = true
+            deepSeekErrorMessage = nil
+            LLMUsageManager.shared.refreshAll(force: true)
+        } catch {
+            deepSeekErrorMessage = error.localizedDescription
+        }
+    }
+
+    private func deleteDeepSeekKey() {
+        do {
+            try DeepSeekKeychain.delete()
+            deepSeekAPIKey = ""
+            hasDeepSeekKey = false
+            deepSeekErrorMessage = nil
+            LLMUsageManager.shared.refreshAll(force: true)
+        } catch {
+            deepSeekErrorMessage = error.localizedDescription
+        }
+    }
+
     var body: some View {
         Form {
             Section {
@@ -7257,13 +8594,211 @@ struct StatsSettings: View {
                     // Note: Smart monitoring will handle starting when switching to stats tab
                 }
 
+                Defaults.Toggle(key: .enableLLMUsageFeature) {
+                    Text("Enable LLM Usage Monitor")
+                }
+                .settingsHighlight(id: highlightID("Enable LLM Usage Monitor"))
+
+                if enableLLMUsageFeature {
+                    Defaults.Toggle(key: .enableUsageRemainingDisplay) {
+                        Text("Show remaining quota instead of usage")
+                    }
+                    .settingsHighlight(id: highlightID("Show remaining quota instead of usage"))
+                }
+
             } header: {
                 Text("General")
             } footer: {
-                Text("When enabled, the Stats tab will display real-time system performance graphs. This feature requires system permissions and may use additional battery.")
+                Text("When enabled, the Stats tab will display real-time system performance graphs. This feature requires system permissions and may use additional battery. Enabling LLM Usage Monitor adds a Usage tab that tracks token usage and spend across your configured AI providers.")
                     .multilineTextAlignment(.trailing)
                     .foregroundStyle(.secondary)
                     .font(.caption)
+            }
+
+            if enableLLMUsageFeature {
+                Section {
+                    Defaults.Toggle(key: .enableClaudeProvider) {
+                        Text("Claude")
+                    }
+                    .settingsHighlight(id: highlightID("Claude Provider"))
+
+                    Defaults.Toggle(key: .enableCodexProvider) {
+                        Text("Codex")
+                    }
+                    .settingsHighlight(id: highlightID("Codex Provider"))
+
+                    CopilotUsageSettings()
+                        .settingsHighlight(id: highlightID("Copilot Provider"))
+
+                    Defaults.Toggle(key: .enableCursorProvider) {
+                        Text("Cursor")
+                    }
+                    .settingsHighlight(id: highlightID("Cursor Provider"))
+
+                    Defaults.Toggle(key: .enableAntigravityProvider) {
+                        Text("Antigravity")
+                    }
+                    .settingsHighlight(id: highlightID("Antigravity Provider"))
+
+                    Defaults.Toggle(key: .enableNewAPIProvider) {
+                        Text("New API")
+                    }
+                    .settingsHighlight(id: highlightID("New API Provider"))
+                    .onChange(of: enableNewAPIProvider) { _, _ in
+                        LLMUsageManager.shared.refreshAll(force: true)
+                    }
+
+                    Defaults.Toggle(key: .enableOpenRouterProvider) {
+                        Text("OpenRouter")
+                    }
+                    .settingsHighlight(id: highlightID("OpenRouter Provider"))
+                    .onChange(of: enableOpenRouterProvider) { _, _ in
+                        LLMUsageManager.shared.refreshAll(force: true)
+                    }
+
+                    Defaults.Toggle(key: .enableDeepSeekProvider) {
+                        Text("DeepSeek")
+                    }
+                    .settingsHighlight(id: highlightID("DeepSeek Provider"))
+                    .onChange(of: enableDeepSeekProvider) { _, _ in
+                        LLMUsageManager.shared.refreshAll(force: true)
+                    }
+                } header: {
+                    Text("LLM providers")
+                } footer: {
+                    Text("Choose which AI providers appear in the Usage tab.")
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(.secondary)
+                    .font(.caption)
+                }
+
+                Section {
+                    SecureField(hasOpenRouterKey ? "Replace saved API key" : "API key", text: $openRouterAPIKey)
+                        .textContentType(.password)
+                        .settingsHighlight(id: highlightID("OpenRouter API Key"))
+
+                    HStack {
+                        Button("Save OpenRouter Key") {
+                            saveOpenRouterKey()
+                        }
+                        .buttonStyle(.borderedProminent)
+
+                        Button("Remove Key", role: .destructive) {
+                            deleteOpenRouterKey()
+                        }
+                        .buttonStyle(.bordered)
+                        .disabled(!hasOpenRouterKey)
+                    }
+
+                    Toggle("Per-model analytics (management key)", isOn: $openRouterUsageAnalytics)
+                        .settingsHighlight(id: highlightID("OpenRouter Per-model Analytics"))
+                        .onChange(of: openRouterUsageAnalytics) { _, _ in
+                            LLMUsageManager.shared.refreshAll(force: true)
+                        }
+
+                    if let openRouterErrorMessage {
+                        Text(openRouterErrorMessage)
+                            .font(.caption)
+                            .foregroundStyle(.red)
+                    }
+                } header: {
+                    Text("OpenRouter")
+                } footer: {
+                    Text("A regular OpenRouter API key shows today's and this week's spend and the key's credit limit. Per-model token and request analytics need a management key, which can also create and delete API keys — only turn it on if you're comfortable storing one. The key is stored in the macOS Keychain.")
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                }
+
+                if enableDeepSeekProvider {
+                    Section {
+                        SecureField(hasDeepSeekKey ? "Replace saved API key" : "API key", text: $deepSeekAPIKey)
+                            .textContentType(.password)
+                            .settingsHighlight(id: highlightID("DeepSeek API Key"))
+
+                        HStack {
+                            Button("Save DeepSeek Key") {
+                                saveDeepSeekKey()
+                            }
+                            .buttonStyle(.borderedProminent)
+
+                            Button("Remove Key", role: .destructive) {
+                                deleteDeepSeekKey()
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(!hasDeepSeekKey)
+                        }
+
+                        if let deepSeekErrorMessage {
+                            Text(deepSeekErrorMessage)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+                    } header: {
+                        Text("DeepSeek")
+                    } footer: {
+                        Text("Shows your prepaid DeepSeek balance and warns when it is too low for API calls. The key is stored in the macOS Keychain.")
+                            .multilineTextAlignment(.trailing)
+                            .foregroundStyle(.secondary)
+                            .font(.caption)
+                    }
+                }
+
+                Section {
+                    if newAPIAccounts.isEmpty {
+                        Text("Add one or more New API accounts to monitor their balance and usage.")
+                            .foregroundStyle(.secondary)
+                            .font(.caption)
+                    } else {
+                        ForEach(newAPIAccounts) { account in
+                            HStack(spacing: 10) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(account.name)
+                                    Text(account.baseURL)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+
+                                Spacer()
+
+                                Button {
+                                    editingNewAPIAccount = account
+                                    isNewAPIEditorPresented = true
+                                } label: {
+                                    Image(systemName: "pencil")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Edit New API account")
+
+                                Button(role: .destructive) {
+                                    accountPendingDeletion = account
+                                } label: {
+                                    Image(systemName: "trash")
+                                }
+                                .buttonStyle(.borderless)
+                                .help("Delete New API account")
+                            }
+                        }
+                    }
+
+                    Button {
+                        editingNewAPIAccount = nil
+                        isNewAPIEditorPresented = true
+                    } label: {
+                        Label("Add New API Account", systemImage: "plus")
+                    }
+                    .buttonStyle(.bordered)
+                    .settingsHighlight(id: highlightID("New API Accounts"))
+                } header: {
+                    Text("New API accounts")
+                } footer: {
+                    Text("API keys are stored in the macOS Keychain. Balance and usage are shown in the quota units reported by your New API server.")
+                        .multilineTextAlignment(.trailing)
+                        .foregroundStyle(.secondary)
+                        .font(.caption)
+                }
             }
 
             if enableStatsFeature {
@@ -7301,7 +8836,7 @@ struct StatsSettings: View {
                         .padding(.top, 4)
                     }
                 } header: {
-                    Text("Monitoring Behavior")
+                    Text("Monitoring behavior")
                 } footer: {
                     Text("Sampling can continue while the notch is closed when the timeout is disabled.")
                         .multilineTextAlignment(.trailing)
@@ -7316,12 +8851,11 @@ struct StatsSettings: View {
                     .settingsHighlight(id: highlightID("CPU Usage"))
 
                     if showCpuGraph {
-                        Picker("Temperature unit", selection: $cpuTemperatureUnit) {
-                            ForEach(LockScreenWeatherTemperatureUnit.allCases) { unit in
-                                Text(unit.rawValue).tag(unit)
-                            }
-                        }
-                        .pickerStyle(.segmented)
+                        SettingsSegmentedPicker(
+                            "Temperature unit",
+                            selection: $cpuTemperatureUnit,
+                            items: Array(LockScreenWeatherTemperatureUnit.allCases)
+                        ) { $0.localizedName }
                         .settingsHighlight(id: highlightID("Temperature unit"))
                     }
                     Defaults.Toggle(key: .showMemoryGraph) {
@@ -7341,7 +8875,7 @@ struct StatsSettings: View {
                     }
                     .settingsHighlight(id: highlightID("Disk I/O"))
                 } header: {
-                    Text("Graph Visibility")
+                    Text("Graph visibility")
                 } footer: {
                     if enabledGraphsCount >= 4 {
                         Text("With \(enabledGraphsCount) graphs enabled, the Dynamic Island will expand horizontally to accommodate all graphs in a single row.")
@@ -7437,7 +8971,7 @@ struct StatsSettings: View {
                         }
                     }
                 } header: {
-                    Text("Live Performance Data")
+                    Text("Live performance data")
                 }
 
                 Section {
@@ -7466,18 +9000,172 @@ struct StatsSettings: View {
             }
         }
         .navigationTitle("Stats")
+        .onAppear {
+            newAPIAccounts = Defaults[.newAPIAccounts]
+            hasOpenRouterKey = OpenRouterKeychain.hasKey()
+            hasDeepSeekKey = DeepSeekKeychain.hasKey()
+        }
+        .sheet(isPresented: $isNewAPIEditorPresented) {
+            NewAPIAccountEditor(account: editingNewAPIAccount) { account, apiKey in
+                try NewAPIAccountStore.upsert(account, apiKey: apiKey)
+                newAPIAccounts = Defaults[.newAPIAccounts]
+                LLMUsageManager.shared.refreshAll(force: true)
+                isNewAPIEditorPresented = false
+            }
+        }
+        .confirmationDialog(
+            "Delete New API account?",
+            isPresented: Binding(
+                get: { accountPendingDeletion != nil },
+                set: { if !$0 { accountPendingDeletion = nil } }
+            ),
+            presenting: accountPendingDeletion
+        ) { account in
+            Button("Delete \(account.name)", role: .destructive) {
+                do {
+                    try NewAPIAccountStore.delete(account)
+                    newAPIAccounts = Defaults[.newAPIAccounts]
+                    LLMUsageManager.shared.refreshAll(force: true)
+                    accountPendingDeletion = nil
+                } catch {
+                    newAPIAccountErrorMessage = String(localized: "Failed to delete \(account.name): \(error.localizedDescription)")
+                }
+            }
+            Button("Cancel", role: .cancel) {
+                accountPendingDeletion = nil
+            }
+        } message: { account in
+            Text("This removes \(account.name) and its stored API key from Isle.")
+        }
+        .alert("New API Account Error", isPresented: Binding(
+            get: { newAPIAccountErrorMessage != nil },
+            set: { if !$0 { newAPIAccountErrorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { newAPIAccountErrorMessage = nil }
+        } message: {
+            Text(newAPIAccountErrorMessage ?? String(localized: "An unknown error occurred."))
+        }
     }
+}
+
+private struct NewAPIAccountEditor: View {
+    let account: NewAPIAccount?
+    let onSave: (NewAPIAccount, String) throws -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name: String
+    @State private var baseURL: String
+    @State private var apiKey: String
+    @State private var errorMessage: String?
+
+    init(account: NewAPIAccount?, onSave: @escaping (NewAPIAccount, String) throws -> Void) {
+        self.account = account
+        self.onSave = onSave
+        _name = State(initialValue: account?.name ?? "")
+        _baseURL = State(initialValue: account?.baseURL ?? "https://")
+        _apiKey = State(initialValue: account.map { NewAPIKeychain.read(accountID: $0.id) ?? "" } ?? "")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(account == nil ? "Add New API Account" : "Edit New API Account")
+                .font(.title3.weight(.semibold))
+
+            Form {
+                TextField("Account name", text: $name)
+                TextField("Base URL", text: $baseURL)
+                    .textContentType(.URL)
+                SecureField("API key", text: $apiKey)
+                    .textContentType(.password)
+            }
+            .formStyle(.grouped)
+            .frame(width: 420)
+
+            if let errorMessage {
+                Text(errorMessage)
+                    .font(.caption)
+                    .foregroundStyle(.red)
+            }
+
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button("Save") {
+                    save()
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 470)
+    }
+
+    private func save() {
+        let updated = NewAPIAccount(
+            id: account?.id ?? UUID(),
+            name: name,
+            baseURL: baseURL
+        )
+        do {
+            try onSave(updated, apiKey)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+/// Renders the shortcut the user actually has bound, rather than a hard-coded
+/// string that silently goes stale the moment anyone rebinds it.
+@MainActor
+private func boundShortcutDescription(for name: KeyboardShortcuts.Name) -> String? {
+    KeyboardShortcuts.getShortcut(for: name)?.description
 }
 
 struct ClipboardSettings: View {
     @ObservedObject var clipboardManager = ClipboardManager.shared
+    @ObservedObject private var providerManager = ClipboardProviderManager.shared
     @Default(.enableClipboardManager) var enableClipboardManager
     @Default(.clipboardHistorySize) var clipboardHistorySize
     @Default(.showClipboardIcon) var showClipboardIcon
     @Default(.clipboardDisplayMode) var clipboardDisplayMode
+    @Default(.clipboardPanelOpensAtPointer) var clipboardPanelOpensAtPointer
+    @Default(.clipboardProvider) var clipboardProvider
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.clipboard.highlightID(for: title)
+    }
+
+    /// Mirrors `ClipboardProviderManager.resolvedProvider`, but reads the observed manager
+    /// so the form re-renders as soon as the external app is installed or removed.
+    private var usesBuiltInClipboard: Bool {
+        !(clipboardProvider.isExternal && providerManager.isDetected)
+    }
+
+    private var providerStatusText: String {
+        if !providerManager.isDetected { return String(localized: "Not installed") }
+        return providerManager.isRunning ? String(localized: "Running") : String(localized: "Installed")
+    }
+
+    private var providerStatusColor: Color {
+        if !providerManager.isDetected { return .secondary }
+        return providerManager.isRunning ? .green : .orange
+    }
+
+    private var providerStatusDescription: String {
+        let name = clipboardProvider.displayName
+        if !providerManager.isDetected {
+            return String(localized: "\(name) isn't installed. Isle uses its own history for now.")
+        }
+        if !providerManager.isRunning {
+            return String(localized: "\(name) isn't running yet. Isle opens it the first time you use the clipboard.")
+        }
+        return String(localized: "The notch clipboard icon opens \(name). From the keyboard, use \(name)'s own hotkey.")
     }
 
     var body: some View {
@@ -7488,133 +9176,222 @@ struct ClipboardSettings: View {
                 }
                 .settingsHighlight(id: highlightID("Enable Clipboard Manager"))
                 .onChange(of: enableClipboardManager) { _, enabled in
-                    if enabled {
+                    if enabled && usesBuiltInClipboard {
                         clipboardManager.startMonitoring()
                     } else {
                         clipboardManager.stopMonitoring()
                     }
                 }
             } header: {
-                Text("Clipboard Manager")
+                Text("Clipboard manager")
             } footer: {
-                // The shortcut is user-configurable, so show the one actually bound.
-                if let shortcut = KeyboardShortcuts.getShortcut(for: .clipboardHistoryPanel)?.description {
-                    Text("Monitor clipboard changes and keep a history of recent copies. Use \(shortcut) to quickly access clipboard history.")
+                if let shortcut = boundShortcutDescription(for: .clipboardHistoryPanel) {
+                    Text("Monitor clipboard changes and keep a history of recent copies. Press \(shortcut) to open clipboard history.")
                 } else {
-                    Text("Monitor clipboard changes and keep a history of recent copies. Set a shortcut under Shortcuts to quickly access clipboard history.")
+                    Text("Monitor clipboard changes and keep a history of recent copies. Set a shortcut under Shortcuts to open clipboard history.")
                 }
             }
 
             if enableClipboardManager {
+                if usesBuiltInClipboard {
+                    Section {
+                        Defaults.Toggle(key: .persistClipboardHistory) {
+                            Text("Save History Across Restarts")
+                        }
+                        .settingsHighlight(id: highlightID("Save History Across Restarts"))
+                    } header: {
+                        Text("Privacy")
+                    } footer: {
+                        Text("When off, clipboard history is kept in memory for this session only and is never written to disk. Turning it off also erases history that was already saved. Pinned items are kept either way.")
+                    }
+                }
+
                 Section {
                     Defaults.Toggle(key: .showClipboardIcon) {
                         Text("Show Clipboard Icon")
                     }
                     .settingsHighlight(id: highlightID("Show Clipboard Icon"))
 
-                    HStack {
-                        Text("Display Mode")
-                        Spacer()
-                        Picker("", selection: $clipboardDisplayMode) {
-                            ForEach(ClipboardDisplayMode.allCases, id: \.self) { mode in
-                                Text(mode.displayName).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .frame(minWidth: 100)
-                    }
-                    .settingsHighlight(id: highlightID("Display Mode"))
-
-                    HStack {
-                        Text("History Size")
-                        Spacer()
-                        Picker("", selection: $clipboardHistorySize) {
-                            Text("3 items").tag(3)
-                            Text("5 items").tag(5)
-                            Text("7 items").tag(7)
-                            Text("10 items").tag(10)
-                        }
-                        .pickerStyle(.menu)
-                        .frame(minWidth: 100)
-                    }
-                    .settingsHighlight(id: highlightID("History Size"))
-
-                    HStack {
-                        Text("Current Items")
-                        Spacer()
-                        Text("\(clipboardManager.clipboardHistory.count)")
-                            .foregroundColor(.secondary)
-                    }
-
-                    HStack {
-                        Text("Pinned Items")
-                        Spacer()
-                        Text("\(clipboardManager.pinnedItems.count)")
-                            .foregroundColor(.secondary)
-                    }
-
-                    HStack {
-                        Text("Monitoring Status")
-                        Spacer()
-                        Text(clipboardManager.isMonitoring ? "Active" : "Stopped")
-                            .foregroundColor(clipboardManager.isMonitoring ? .green : .secondary)
-                    }
-                } header: {
-                    Text("Settings")
-                } footer: {
-                    switch clipboardDisplayMode {
-                    case .popover:
-                        Text("Popover mode shows clipboard as a dropdown attached to the clipboard button.")
-                    case .panel:
-                        Text("Panel mode shows clipboard in a floating window near the notch.")
-                    case .separateTab:
-                        Text("Separate Tab mode integrates Copied Items and Notes into a single view. If both are enabled, Notes appear on the right and Clipboard on the left.")
-                    }
-                }
-
-                Section {
-                    Button("Clear Clipboard History") {
-                        clipboardManager.clearHistory()
-                    }
-                    .foregroundColor(.red)
-                    .disabled(clipboardManager.clipboardHistory.isEmpty)
-
-                    Button("Clear Pinned Items") {
-                        clipboardManager.pinnedItems.removeAll()
-                        clipboardManager.savePinnedItemsToDefaults()
-                    }
-                    .foregroundColor(.red)
-                    .disabled(clipboardManager.pinnedItems.isEmpty)
-                } header: {
-                    Text("Actions")
-                } footer: {
-                    Text("Clear clipboard history removes recent copies. Clear pinned items removes your favorites. Both actions are permanent.")
-                }
-
-                if !clipboardManager.clipboardHistory.isEmpty {
-                    Section {
-                        ForEach(clipboardManager.clipboardHistory) { item in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack {
-                                    Image(systemName: item.type.icon)
-                                        .foregroundColor(.blue)
-                                        .frame(width: 16)
-                                    Text(item.type.displayName)
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                    Spacer()
-                                    Text(timeAgoString(from: item.timestamp))
-                                        .font(.caption2)
-                                        .foregroundColor(.secondary)
+                    Picker(selection: $clipboardProvider) {
+                        ForEach(ClipboardProvider.allCases) { provider in
+                            HStack {
+                                if provider.isExternal {
+                                    AppIconImage(
+                                        bundleIdentifiers: provider.bundleIdentifiers,
+                                        symbolFallback: "doc.on.clipboard",
+                                        symbolColor: .secondary
+                                    )
                                 }
-                                Text(item.preview)
-                                    .font(.system(.body, design: .monospaced))
-                                    .lineLimit(2)
+                                Text(provider.displayName)
                             }
-                            .padding(.vertical, 2)
+                            .tag(provider)
+                        }
+                    } label: {
+                        Text("Clipboard Source")
+                    }
+                    .settingsHighlight(id: highlightID("Clipboard Source"))
+
+                    if clipboardProvider.isExternal {
+                        HStack {
+                            Text("Status")
+                            Spacer()
+                            Text(providerStatusText)
+                                .font(.caption)
+                                .foregroundStyle(providerStatusColor)
+                        }
+
+                        Text(providerStatusDescription)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+
+                        HStack(spacing: 16) {
+                            Button {
+                                providerManager.refreshAndSync()
+                            } label: {
+                                Label("Refresh detection", systemImage: "arrow.clockwise")
+                                    .font(.caption)
+                            }
+                            .buttonStyle(.link)
+
+                            if providerManager.isDetected {
+                                Button {
+                                    ClipboardProviderManager.openProviderPopup(clipboardProvider)
+                                } label: {
+                                    Label("Open \(clipboardProvider.displayName)", systemImage: "arrow.up.forward.app")
+                                        .font(.caption)
+                                }
+                                .buttonStyle(.link)
+                            } else if let downloadURL = clipboardProvider.downloadURL {
+                                Link(destination: downloadURL) {
+                                    Label("Get \(clipboardProvider.displayName)", systemImage: "arrow.down.circle")
+                                        .font(.caption)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Text("Clipboard source")
+                } footer: {
+                    Text(clipboardProvider.description)
+                }
+
+                if usesBuiltInClipboard {
+                    Section {
+                        HStack {
+                            Text("Display Mode")
+                            Spacer()
+                            Picker("", selection: $clipboardDisplayMode) {
+                                ForEach(ClipboardDisplayMode.allCases, id: \.self) { mode in
+                                    Text(mode.displayName).tag(mode)
+                                }
+                            }
+                            .pickerStyle(.menu)
+                            .frame(minWidth: 100)
+                        }
+                        .settingsHighlight(id: highlightID("Display Mode"))
+
+                        if clipboardDisplayMode == .panel {
+                            Defaults.Toggle(key: .clipboardPanelOpensAtPointer) {
+                                Text("Open at pointer")
+                            }
+                        }
+
+                        HStack {
+                            Text("History Size")
+                            Spacer()
+                            Picker("", selection: $clipboardHistorySize) {
+                                Text("3 items").tag(3)
+                                Text("5 items").tag(5)
+                                Text("7 items").tag(7)
+                                Text("10 items").tag(10)
+                            }
+                            .pickerStyle(.menu)
+                            .frame(minWidth: 100)
+                        }
+                        .settingsHighlight(id: highlightID("History Size"))
+
+                        HStack {
+                            Text("Current Items")
+                            Spacer()
+                            Text("\(clipboardManager.clipboardHistory.count)")
+                                .foregroundColor(.secondary)
+                        }
+
+                        HStack {
+                            Text("Pinned Items")
+                            Spacer()
+                            Text("\(clipboardManager.pinnedItems.count)")
+                                .foregroundColor(.secondary)
+                        }
+
+                        HStack {
+                            Text("Monitoring Status")
+                            Spacer()
+                            Text(clipboardManager.isMonitoring ? "Active" : "Stopped")
+                                .foregroundColor(clipboardManager.isMonitoring ? .green : .secondary)
                         }
                     } header: {
-                        Text("Current History")
+                        Text("Settings")
+                    } footer: {
+                        switch clipboardDisplayMode {
+                        case .popover:
+                            Text("Popover mode shows clipboard as a dropdown attached to the clipboard button.")
+                        case .panel:
+                            if clipboardPanelOpensAtPointer {
+                                Text("Panel mode shows clipboard in a floating window at the mouse pointer, which closes when you click elsewhere.")
+                            } else {
+                                Text("Panel mode shows clipboard in a floating window near the notch.")
+                            }
+                        case .separateTab:
+                            Text("Separate Tab mode integrates Copied Items and Notes into a single view. If both are enabled, Notes appear on the right and Clipboard on the left.")
+                        case .notchTab:
+                            Text("Notch Tab mode shows clipboard in its own tab inside the notch. Drag text, image, or single-file items straight out to Finder or another app.")
+                        }
+                    }
+
+                    Section {
+                        Button("Clear Clipboard History") {
+                            clipboardManager.clearHistory()
+                        }
+                        .foregroundColor(.red)
+                        .disabled(clipboardManager.clipboardHistory.isEmpty)
+
+                        Button("Clear Pinned Items") {
+                            clipboardManager.clearPinnedItems()
+                        }
+                        .foregroundColor(.red)
+                        .disabled(clipboardManager.pinnedItems.isEmpty)
+                    } header: {
+                        Text("Actions")
+                    } footer: {
+                        Text("Clear clipboard history removes recent copies. Clear pinned items removes your favorites. Both actions are permanent.")
+                    }
+
+                    if !clipboardManager.clipboardHistory.isEmpty {
+                        Section {
+                            ForEach(clipboardManager.clipboardHistory) { item in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack {
+                                        Image(systemName: item.type.icon)
+                                            .foregroundColor(.blue)
+                                            .frame(width: 16)
+                                        Text(item.type.displayName)
+                                            .font(.caption)
+                                            .foregroundColor(.secondary)
+                                        Spacer()
+                                        Text(timeAgoString(from: item.timestamp))
+                                            .font(.caption2)
+                                            .foregroundColor(.secondary)
+                                    }
+                                    Text(item.preview)
+                                        .font(.system(.body, design: .monospaced))
+                                        .lineLimit(2)
+                                }
+                                .padding(.vertical, 2)
+                            }
+                        } header: {
+                            Text("Current history")
+                        }
                     }
                 }
             }
@@ -7622,7 +9399,8 @@ struct ClipboardSettings: View {
         .formStyle(.grouped)
         .navigationTitle("Clipboard")
         .onAppear {
-            if enableClipboardManager && !clipboardManager.isMonitoring {
+            providerManager.refreshAndSync()
+            if usesBuiltInClipboard && enableClipboardManager && !clipboardManager.isMonitoring {
                 clipboardManager.startMonitoring()
             }
         }
@@ -7649,10 +9427,34 @@ struct ClipboardSettings: View {
 struct ScreenAssistantSettings: View {
     @ObservedObject var screenAssistantManager = ScreenAssistantManager.shared
     @Default(.enableScreenAssistant) var enableScreenAssistant
-    @Default(.screenAssistantDisplayMode) var screenAssistantDisplayMode
-    @Default(.geminiApiKey) var geminiApiKey
+    /// The key itself lives in the Keychain, so only its presence is mirrored
+    /// into view state — the secret is never held longer than an edit.
+    private let keyStore: AIKeyStoring = KeychainAIKeyStore.shared
+    @State private var hasGeminiApiKey = KeychainAIKeyStore.shared.hasKey(.gemini)
     @State private var apiKeyText = ""
     @State private var showingApiKey = false
+    /// Shown when the Keychain refuses a write or a delete. The field keeps its
+    /// text in that case so the entered key is not lost.
+    @State private var keyStoreError: String?
+
+    /// Writes the field to the Keychain — an empty field deletes the stored key,
+    /// which is the only way to remove one from here. Returns whether the field
+    /// and the disclosure may now be reset: on failure they must not be, or the
+    /// user is told nothing and loses what they typed.
+    private func commitGeminiKey() -> Bool {
+        let status = keyStore.save(apiKeyText, account: .gemini)
+        guard status == errSecSuccess else {
+            Logger.log(
+                "Could not write the Gemini key to the Keychain (OSStatus \(status)).",
+                category: .warning
+            )
+            keyStoreError = String(localized: "The key could not be saved to the Keychain.")
+            return false
+        }
+        keyStoreError = nil
+        hasGeminiApiKey = keyStore.hasKey(.gemini)
+        return true
+    }
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.screenAssistant.highlightID(for: title)
@@ -7666,7 +9468,7 @@ struct ScreenAssistantSettings: View {
                 }
                 .settingsHighlight(id: highlightID("Enable Screen Assistant"))
             } header: {
-                Text("AI Assistant")
+                Text("AI assistant")
             } footer: {
                 Text("AI-powered assistant that can analyze files, images, and provide conversational help. Use Cmd+Shift+A to quickly access the assistant.")
             }
@@ -7676,24 +9478,23 @@ struct ScreenAssistantSettings: View {
                     HStack {
                         Text("Gemini API Key")
                         Spacer()
-                        if geminiApiKey.isEmpty {
-                            Text("Not Set")
-                                .foregroundColor(.red)
-                        } else {
+                        if hasGeminiApiKey {
                             Text("••••••••")
                                 .foregroundColor(.green)
+                        } else {
+                            Text("Not Set")
+                                .foregroundColor(.red)
                         }
 
-                        Button(showingApiKey ? "Hide" : (geminiApiKey.isEmpty ? "Set" : "Change")) {
+                        Button(showingApiKey ? "Hide" : (hasGeminiApiKey ? "Change" : "Set")) {
                             if showingApiKey {
+                                guard commitGeminiKey() else { return }
                                 showingApiKey = false
-                                if !apiKeyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                                    Defaults[.geminiApiKey] = apiKeyText
-                                }
                                 apiKeyText = ""
                             } else {
                                 showingApiKey = true
-                                apiKeyText = geminiApiKey
+                                keyStoreError = nil
+                                apiKeyText = keyStore.value(.gemini)
                             }
                         }
                     }
@@ -7707,6 +9508,13 @@ struct ScreenAssistantSettings: View {
                                 .font(.caption)
                                 .foregroundColor(.secondary)
 
+                            if let keyStoreError {
+                                Label(keyStoreError, systemImage: "exclamationmark.triangle.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(.orange)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+
                             HStack {
                                 Button("Open Google AI Studio") {
                                     NSWorkspace.shared.open(URL(string: "https://aistudio.google.com/app/apikey")!)
@@ -7715,28 +9523,18 @@ struct ScreenAssistantSettings: View {
 
                                 Spacer()
 
-                                Button("Save") {
-                                    Defaults[.geminiApiKey] = apiKeyText
+                                Button(apiKeyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Remove" : "Save") {
+                                    guard commitGeminiKey() else { return }
                                     showingApiKey = false
                                     apiKeyText = ""
                                 }
-                                .disabled(apiKeyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                // Clearing the field and confirming is how a key is
+                                // removed, so an empty field is only invalid when
+                                // there is nothing stored to remove.
+                                .disabled(!hasGeminiApiKey && apiKeyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             }
                         }
                     }
-
-                    HStack {
-                        Text("Display Mode")
-                        Spacer()
-                        Picker("", selection: $screenAssistantDisplayMode) {
-                            ForEach(ScreenAssistantDisplayMode.allCases, id: \.self) { mode in
-                                Text(mode.displayName).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .frame(minWidth: 100)
-                    }
-                    .settingsHighlight(id: highlightID("Display Mode"))
 
                     HStack {
                         Text("Attached Files")
@@ -7753,13 +9551,6 @@ struct ScreenAssistantSettings: View {
                     }
                 } header: {
                     Text("Configuration")
-                } footer: {
-                    switch screenAssistantDisplayMode {
-                    case .popover:
-                        Text("Popover mode shows the assistant as a dropdown attached to the AI button. Panel mode shows the assistant in a floating window near the notch.")
-                    case .panel:
-                        Text("Panel mode shows the assistant in a floating window near the notch. Popover mode shows the assistant as a dropdown attached to the AI button.")
-                    }
                 }
 
                 Section {
@@ -7797,13 +9588,21 @@ struct ScreenAssistantSettings: View {
                             .padding(.vertical, 2)
                         }
                     } header: {
-                        Text("Attached Files")
+                        Text("Attached files")
                     }
                 }
             }
         }
         .formStyle(.grouped)
         .navigationTitle("Screen Assistant")
+        // The Keychain is not observable, so pick up keys saved elsewhere (the
+        // model selection panel) instead of showing a stale "Not Set".
+        .onAppear {
+            hasGeminiApiKey = keyStore.hasKey(.gemini)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .aiModelConfigurationChanged)) { _ in
+            hasGeminiApiKey = keyStore.hasKey(.gemini)
+        }
     }
 
     private func timeAgoString(from date: Date) -> String {
@@ -7844,7 +9643,7 @@ struct ColorPickerSettings: View {
                 }
                 .settingsHighlight(id: highlightID("Enable Color Picker"))
             } header: {
-                Text("Color Picker")
+                Text("Color picker")
             } footer: {
                 Text("Enable screen color picking functionality. Use Cmd+Shift+P to quickly access the color picker.")
             }
@@ -7920,7 +9719,7 @@ struct ColorPickerSettings: View {
                     .disabled(!enableColorPickerFeature)
 
                 } header: {
-                    Text("Status & Actions")
+                    Text("Status & actions")
                 }
 
                 Section {
@@ -7936,7 +9735,7 @@ struct ColorPickerSettings: View {
                     .disabled(!enableColorPickerFeature || colorPickerManager.isPickingColor)
 
                 } header: {
-                    Text("Quick Actions")
+                    Text("Quick actions")
                 } footer: {
                     Text("Clear color history removes all picked colors. Start color picking begins screen color capture mode.")
                 }
@@ -7994,13 +9793,14 @@ struct CustomOSDSettings: View {
     }
 
     var body: some View {
-        Form {
+        Group {
             if !hasAccessibilityPermission && !enableThirdPartyDDCIntegration {
                 Section {
                     SettingsPermissionCallout(
                         message: "Accessibility permission is needed to intercept system controls for the Custom OSD.",
                         requestAction: { accessibilityPermission.requestAuthorizationPrompt() },
-                        openSettingsAction: { accessibilityPermission.openSystemSettings() }
+                        openSettingsAction: { accessibilityPermission.openSystemSettings() },
+                        footnote: SettingsPermissionCallout.accessibilityStaleEntryHint
                     )
                 } header: {
                     Text("Accessibility")
@@ -8015,8 +9815,7 @@ struct CustomOSDSettings: View {
                         .settingsHighlight(id: highlightID("Brightness OSD"))
                     Toggle("Keyboard Backlight OSD", isOn: $enableOSDKeyboardBacklight)
                         .settingsHighlight(id: highlightID("Keyboard Backlight OSD"))
-                        .disabled(enableThirdPartyDDCIntegration)
-                        .help(enableThirdPartyDDCIntegration ? "Disabled while external display integration is active \u{2014} brightness keys are handled by the external app." : "")
+                        .disabledWhileExternalAppOwnsKeys("Disabled while the external display app is running \u{2014} that app owns the keyboard backlight keys.")
                 } header: {
                     Text("Controls")
                 } footer: {
@@ -8028,7 +9827,7 @@ struct CustomOSDSettings: View {
                 Section {
                     Picker("Material", selection: $osdMaterial) {
                         ForEach(availableOSDMaterials, id: \.self) { material in
-                            Text(material.rawValue).tag(material)
+                            Text(LocalizedStringKey(material.rawValue)).tag(material)
                         }
                     }
                     .settingsHighlight(id: highlightID("Material"))
@@ -8038,12 +9837,11 @@ struct CustomOSDSettings: View {
 
                     if osdMaterial == .liquid {
                         if #available(macOS 26.0, *) {
-                            Picker("Glass mode", selection: $osdLiquidGlassCustomizationMode) {
-                                ForEach(LockScreenGlassCustomizationMode.allCases) { mode in
-                                    Text(mode.rawValue).tag(mode)
-                                }
-                            }
-                            .pickerStyle(.segmented)
+                            SettingsSegmentedPicker(
+                                "Glass mode",
+                                selection: $osdLiquidGlassCustomizationMode,
+                                items: Array(LockScreenGlassCustomizationMode.allCases)
+                            ) { $0.localizedName }
 
                             if osdLiquidGlassCustomizationMode == .customLiquid {
                                 VStack(alignment: .leading, spacing: 6) {
@@ -8066,7 +9864,7 @@ struct CustomOSDSettings: View {
 
                     Picker("Icon & Progress Color", selection: $osdIconColorStyle) {
                         ForEach(OSDIconColorStyle.allCases, id: \.self) { style in
-                            Text(style.rawValue).tag(style)
+                            Text(LocalizedStringKey(style.rawValue)).tag(style)
                         }
                     }
                     .settingsHighlight(id: highlightID("Icon & Progress Color"))
@@ -8161,6 +9959,10 @@ struct SettingsPermissionCallout: View {
     let openSettingsButtonTitle: String
     let requestAction: () -> Void
     let openSettingsAction: () -> Void
+    let footnote: String?
+
+    /// macOS keeps showing a stale entry as enabled after the app's signature changes.
+    static let accessibilityStaleEntryHint = "Already on in System Settings? Remove Isle from the Accessibility list with the − button, then add it again."
 
     init(
         title: String = "Accessibility permission required",
@@ -8170,7 +9972,8 @@ struct SettingsPermissionCallout: View {
         requestButtonTitle: String = "Request Access",
         openSettingsButtonTitle: String = "Open Settings",
         requestAction: @escaping () -> Void,
-        openSettingsAction: @escaping () -> Void
+        openSettingsAction: @escaping () -> Void,
+        footnote: String? = nil
     ) {
         self.title = title
         self.message = message
@@ -8180,30 +9983,37 @@ struct SettingsPermissionCallout: View {
         self.openSettingsButtonTitle = openSettingsButtonTitle
         self.requestAction = requestAction
         self.openSettingsAction = openSettingsAction
+        self.footnote = footnote
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label(title, systemImage: icon)
+            Label(LocalizedStringKey(title), systemImage: icon)
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(iconColor)
 
-            Text(message)
+            Text(LocalizedStringKey(message))
                 .font(.caption)
                 .foregroundStyle(.secondary)
 
             HStack(spacing: 8) {
-                Button(requestButtonTitle) {
+                Button(LocalizedStringKey(requestButtonTitle)) {
                     requestAction()
                 }
                 .buttonStyle(.borderedProminent)
 
-                Button(openSettingsButtonTitle) {
+                Button(LocalizedStringKey(openSettingsButtonTitle)) {
                     openSettingsAction()
                 }
                 .buttonStyle(.bordered)
             }
             .controlSize(.small)
+
+            if let footnote {
+                Text(LocalizedStringKey(footnote))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(12)
@@ -8219,6 +10029,10 @@ struct SettingsPermissionCallout: View {
 struct NotesSettingsView: View {
     @EnvironmentObject var vm: DynamicIslandViewModel
     @ObservedObject var coordinator = DynamicIslandViewCoordinator.shared
+    @ObservedObject private var appleNotesSync = AppleNotesSyncManager.shared
+    @Default(.enableNotes) private var enableNotes
+    @Default(.enableAppleNotesSync) private var enableAppleNotesSync
+    @Default(.appleNotesLastSyncDate) private var appleNotesLastSyncDate
 
     private func highlightID(_ title: String) -> String {
         SettingsTab.notes.highlightID(for: title)
@@ -8230,7 +10044,7 @@ struct NotesSettingsView: View {
                 Defaults.Toggle(key: .enableNotes) {
                     Text("Enable Notes")
                 }
-                if Defaults[.enableNotes] {
+                if enableNotes {
                     Defaults.Toggle(key: .enableNotePinning) {
                         Text("Enable Note Pinning")
                     }
@@ -8253,6 +10067,56 @@ struct NotesSettingsView: View {
                 Text("Customize how you organize and create notes. Enabling color filtering and search helps manage large lists.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+            }
+
+            if enableNotes {
+                Section {
+                    Defaults.Toggle(key: .enableAppleNotesSync) {
+                        Text("Sync with Apple Notes")
+                    }
+                    .settingsHighlight(id: highlightID("Sync with Apple Notes"))
+
+                    if enableAppleNotesSync {
+                        Button {
+                            Task {
+                                let notes = Defaults[.savedNotes]
+                                if let merged = await appleNotesSync.sync(localNotes: notes) {
+                                    Defaults[.savedNotes] = merged
+                                }
+                            }
+                        } label: {
+                            HStack {
+                                Text("Sync Now")
+                                Spacer()
+                                if appleNotesSync.isSyncing {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                }
+                            }
+                        }
+                        .disabled(appleNotesSync.isSyncing)
+                        .settingsHighlight(id: highlightID("Sync Now"))
+
+                        if let lastSync = appleNotesLastSyncDate {
+                            LabeledContent("Last synced") {
+                                Text(lastSync, style: .relative)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+
+                        if let error = appleNotesSync.lastError {
+                            Text(error)
+                                .font(.caption)
+                                .foregroundStyle(.red)
+                        }
+                    }
+                } header: {
+                    Text("Apple Notes")
+                } footer: {
+                    Text("Two-way sync with the macOS Notes app. Notes created in Isle appear in the Isle folder in Notes, and your existing Apple Notes are imported into the notch. Grant Automation permission for Notes when prompted.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
         .navigationTitle("Notes")
@@ -8326,6 +10190,16 @@ struct TerminalSettings: View {
                         }
                     }
                     .settingsHighlight(id: highlightID("Keep terminal open"))
+
+                    Defaults.Toggle(key: .terminalOpenWhileCommandRuns) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Open to terminal while a command runs")
+                            Text("The notch opens on the terminal while a command is running in it, until the command finishes or you switch to another tab.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .settingsHighlight(id: highlightID("Open to terminal while a command runs"))
                 }
             } header: {
                 Text("General")
@@ -8551,14 +10425,10 @@ struct AppIconImage: View {
     var body: some View {
         Group {
             if let nsImage = resolvedIcon() {
-                Image(nsImage: nsImage)
-                    .resizable()
-                    .scaledToFit()
+                Image(nsImage: nsImage.fitted(toSide: size))
                     .clipShape(RoundedRectangle(cornerRadius: size * 0.2))
             } else if let assetFallback, let nsImage = NSImage(named: NSImage.Name(assetFallback)) {
-                Image(nsImage: nsImage)
-                    .resizable()
-                    .scaledToFit()
+                Image(nsImage: nsImage.fitted(toSide: size))
                     .clipShape(RoundedRectangle(cornerRadius: size * 0.2))
             } else {
                 Image(systemName: symbolFallback)
@@ -8573,10 +10443,14 @@ struct AppIconImage: View {
             if let appURL = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
                 let icon = NSWorkspace.shared.icon(forFile: appURL.path)
                 // NSWorkspace returns a valid icon even for generic apps;
-                // resize to keep memory low.
-                let thumb = NSImage(size: NSSize(width: 32, height: 32))
+                // redraw it small to keep memory low. At twice the size it is
+                // asked for, so it stays sharp on a Retina display -- the old
+                // flat 32 was being scaled *up* wherever this is drawn larger
+                // than that, which is why the bigger icons looked soft.
+                let side = max(32, size * 2)
+                let thumb = NSImage(size: NSSize(width: side, height: side))
                 thumb.lockFocus()
-                icon.draw(in: NSRect(origin: .zero, size: NSSize(width: 32, height: 32)),
+                icon.draw(in: NSRect(origin: .zero, size: NSSize(width: side, height: side)),
                           from: NSRect(origin: .zero, size: icon.size),
                           operation: .copy, fraction: 1.0)
                 thumb.unlockFocus()
@@ -8594,9 +10468,7 @@ private struct QuickShareProviderIconImage: View {
     var body: some View {
         Group {
             if let imgData = provider.imageData, let nsImg = NSImage(data: imgData) {
-                Image(nsImage: nsImg)
-                    .resizable()
-                    .scaledToFit()
+                Image(nsImage: nsImg.fitted(toSide: size))
                     .clipShape(RoundedRectangle(cornerRadius: size * 0.2))
             } else {
                 AppIconImage(

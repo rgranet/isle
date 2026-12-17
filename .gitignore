@@ -143,8 +143,12 @@ referenceimages
 PrivateWorks
 
 *.py
+!tests/test_privacy_configuration.py
+!tests/test_timer_lifecycle.py
 *.sh
 !/scripts/*.sh
+!/scripts/*.py
+!/tests/*.py
 comparison_report.json
 *.txt
 ANIMATION_DEBUG_GUIDE.md
@@ -167,3 +171,11 @@ COMPREHENSIVE_DOCUMENTATION.md
 
 # Local social-media drafts (not part of the product)
 tweets/
+COMPREHENSIVE_DOCUMENTATION.md
+implementation_plan.md
+walkthrough.md
+TemporaryAssets/
+*.profraw
+
+# Timer alert regression runner
+!tests/run_timer_alert_regression.sh
