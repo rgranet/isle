@@ -27,6 +27,7 @@ Conventions:
 - Export your settings to a file and import them on another Mac.
 - Settings and the welcome screens have a new look, closer to System Settings.
 - Smoother animations and lower idle CPU use, along with many fixes for HUDs, media, timers, fullscreen and macOS 27.
+- Fixed: text in the notch was almost unreadable when macOS uses the light appearance.
 - Based on Atoll 3.1.0.
 
 ## 1.3.1
