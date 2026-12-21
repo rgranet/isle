@@ -12,7 +12,7 @@ Conventions:
 - Keep an `## Unreleased` section at the top while you work; rename it to the
   version number right before running `./scripts/release.sh <version>`.
 
-## Unreleased
+## 1.4.0
 - Lyrics now follow the music word by word, beside the player, on the lock screen or pinned under the closed notch. NetEase Cloud Music is used when LRCLIB has nothing.
 - New music sources: TIDAL, NetEase Cloud Music and QQ Music, plus Cider. The heart control adds songs to your favorites in Apple Music, Spotify and YouTube Music.
 - Per-app volume: give each app its own volume and mute from the notch. Turn it on in Settings → Devices.
