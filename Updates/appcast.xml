@@ -13,6 +13,57 @@
         -->
 
         <item>
+            <title>Isle 1.4.0</title>
+            <link>https://github.com/rgranet/isle/releases/tag/v1.4.0</link>
+            <sparkle:version>26</sparkle:version>
+            <sparkle:shortVersionString>1.4.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.6</sparkle:minimumSystemVersion>
+            <description><![CDATA[
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  body { font-family: -apple-system, Helvetica, sans-serif; font-size: 13px; line-height: 1.45; color: #1d1d1f; margin: 0; padding: 10px 6px; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  ul { margin: 0; padding-left: 18px; }
+  li { margin-bottom: 5px; }
+  p { margin: 0 0 6px; }
+  @media (prefers-color-scheme: dark) { body { color: #f5f5f7; } }
+</style>
+</head>
+<body>
+  <h2>Isle 1.4.0</h2>
+    <ul>
+      <li>Lyrics now follow the music word by word, beside the player, on the lock screen or pinned under the closed notch. NetEase Cloud Music is used when LRCLIB has nothing.</li>
+      <li>New music sources: TIDAL, NetEase Cloud Music and QQ Music, plus Cider. The heart control adds songs to your favorites in Apple Music, Spotify and YouTube Music.</li>
+      <li>Per-app volume: give each app its own volume and mute from the notch. Turn it on in Settings → Devices.</li>
+      <li>Keep Awake: stop your Mac from sleeping for a set time or until you turn it off (⇧⌘K).</li>
+      <li>Calendar: new 3-day, week and month views.</li>
+      <li>LLM usage: a new tab shows tokens, cost and plan limits for Claude, Codex, Cursor, Copilot and others. Off by default, in Settings → Stats.</li>
+      <li>Clipboard: a redesigned history with search, keyboard navigation and drag and drop, and optional Maccy support.</li>
+      <li>Shelf: convert images, video, audio and text from the right-click menu, and select several files by dragging around them.</li>
+      <li>Lock screen: a volume slider, a larger player, a fingerprint animation and a custom city for the weather.</li>
+      <li>The terminal can pop out into its own window. Notes can sync with Apple Notes.</li>
+      <li>Choose which tab the notch opens on, including Agents, Weather and Messages. A waiting agent request always comes first.</li>
+      <li>Export your settings to a file and import them on another Mac.</li>
+      <li>Settings and the welcome screens have a new look, closer to System Settings.</li>
+      <li>Smoother animations and lower idle CPU use, along with many fixes for HUDs, media, timers, fullscreen and macOS 27.</li>
+      <li>Fixed: text in the notch was almost unreadable when macOS uses the light appearance.</li>
+      <li>Based on Atoll 3.1.0.</li>
+    </ul>
+</body>
+</html>
+            ]]></description>
+            <pubDate>Mon, 21 Dec 2026 08:56:34 +0000</pubDate>
+            <enclosure
+                url="https://github.com/rgranet/isle/releases/download/v1.4.0/Isle-1.4.0.dmg"
+                length="29211726"
+                type="application/octet-stream"
+                sparkle:edSignature="aZgyjEfFJl2dUW9+vp6GhLg0MMzvf+SAGK0dkBd9gYHw+uZegbeqGphnk/Sclwi8ib/JQ4UvvjLb45p4LrjJDg==" />
+        </item>
+
+        <item>
             <title>Isle 1.3.1</title>
             <link>https://github.com/rgranet/isle/releases/tag/v1.3.1</link>
             <sparkle:version>25</sparkle:version>
