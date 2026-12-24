@@ -12,6 +12,9 @@ Conventions:
 - Keep an `## Unreleased` section at the top while you work; rename it to the
   version number right before running `./scripts/release.sh <version>`.
 
+## Unreleased
+- Fixed: the 3D AirPods and Beats animations now appear when you connect them. A plain icon was shown instead.
+
 ## 1.4.0
 - Lyrics now follow the music word by word, beside the player, on the lock screen or pinned under the closed notch. NetEase Cloud Music is used when LRCLIB has nothing.
 - New music sources: TIDAL, NetEase Cloud Music and QQ Music, plus Cider. The heart control adds songs to your favorites in Apple Music, Spotify and YouTube Music.
